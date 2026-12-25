@@ -1,0 +1,479 @@
+{
+ "bash_success": {
+  "session_id": "01a2aad7-44be-79c6-9b9d-5af6e399c9ac",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad7-44be-79c6-9b9d-5af6e399c9ac.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo hello",
+   "description": "Echo hello"
+  },
+  "tool_response": {
+   "exitCode": 0,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 38,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 6,
+   "stderr_bytes": 0,
+   "tool_error_code": "0",
+   "stdout": "hello\n",
+   "stderr": ""
+  },
+  "call_id": "call_00_abQRD2EIUA82v2dESzyf8284",
+  "tool_use_id": "call_00_abQRD2EIUA82v2dESzyf8284",
+  "agent_type": "cli"
+ },
+ "bash_failure": {
+  "session_id": "01a2aae3-1e7f-73d2-bacf-38de7bbfd0e5",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-1e7f-73d2-bacf-38de7bbfd0e5.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "sh err.sh",
+   "description": "Run err.sh"
+  },
+  "tool_response": {
+   "exitCode": 4,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 35,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 9,
+   "stderr_bytes": 9,
+   "tool_error_code": "8002",
+   "is_error": true,
+   "error": "err-text\n",
+   "stdout": "out-text\n",
+   "stderr": "err-text\n"
+  },
+  "call_id": "call_00_c85ddlyHjADHRaSWtqfW3686",
+  "tool_use_id": "call_00_c85ddlyHjADHRaSWtqfW3686",
+  "agent_type": "cli"
+ },
+ "bash_timeout": {
+  "session_id": "01a2aae5-2d0b-730c-86c4-6c42c9290c3e",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d0b-730c-86c4-6c42c9290c3e.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "sh -c 'echo partial; sleep 9'",
+   "timeout": 1000,
+   "description": "Run partial output command"
+  },
+  "tool_response": {
+   "exitCode": null,
+   "signal": "SIGTERM",
+   "interrupted": true,
+   "sandboxDenied": false,
+   "wallTimeMs": 1013,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 8,
+   "stderr_bytes": 0,
+   "tool_error_code": "8013",
+   "is_error": true,
+   "error": "Stdout: partial\n\nStderr: (empty)\nExit Code: (none)\nSignal: SIGTERM\nWall Time: 1.0s",
+   "stdout": "partial\n",
+   "stderr": ""
+  },
+  "call_id": "call_00_ET_wKco9IghZ7wTGgLB6clJ4094",
+  "tool_use_id": "call_00_ET_wKco9IghZ7wTGgLB6clJ4094",
+  "agent_type": "cli"
+ },
+ "bash_spilled": {
+  "session_id": "01a2aae5-2d0b-730c-86c4-6c42c9290c3e",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d0b-730c-86c4-6c42c9290c3e.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "python3 bigerr.py 1",
+   "description": "Run bigerr.py with arg 1"
+  },
+  "tool_response": {
+   "exitCode": 1,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 37,
+   "stderrBytesTruncated": 27600,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 8,
+   "stderr_bytes": 57600,
+   "tool_error_code": "8002",
+   "is_error": true,
+   "error": "warn 00001 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00002 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00003 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00004 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00005 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00006 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00007 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00008 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00009 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00010 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00011 abcdefghi",
+   "stdout": "<persisted-output>\nOutput too large (56.3KB). Full output saved to: /home/me/.codebuddy/projects/home-me-work/01a2aae5-2d0b-730c-86c4-6c42c9290c3e/tool-results/call_00_yCganwUXVmPhjIesDp421014-9fd59808.txt\n\nPreview (first 2048 bytes):\nExit Code: 1\nwarn 00001 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00002 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00003 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00004 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00005 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00006 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00007 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00008 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00009 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00010 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00011 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00012 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00013 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00014 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00015 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00016 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00017 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00018 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00019 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00020 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00021 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00022 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00023 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00024 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00025 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00026 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00027 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00028 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00029 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00030 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00031 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00032 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00033 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00034 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00035 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00036 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00037 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00038 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00039 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00040 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00041 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00042 abcdefghijklmnopqrstuvwxyz0123456789\nwarn 00043 abcdefgh\n...\n</persisted-output>",
+   "stderr": ""
+  },
+  "call_id": "call_00_yCganwUXVmPhjIesDp421014",
+  "tool_use_id": "call_00_yCganwUXVmPhjIesDp421014",
+  "agent_type": "cli"
+ },
+ "bash_rejected": {
+  "session_id": "01a2aae3-1e7f-73d2-bacf-38de7bbfd0e5",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-1e7f-73d2-bacf-38de7bbfd0e5.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "sleep 30",
+   "description": "Sleep 30 seconds in background",
+   "run_in_background": true
+  },
+  "tool_response": {
+   "is_error": true,
+   "tool_error_code": "8009",
+   "error": "Background command execution is not supported in print mode (-p) because the process exits immediately after the main agent completes. Please remove the run_in_background parameter, or use stream-json mode instead."
+  },
+  "call_id": "call_00_ET_pnMbd6Hy21fMWZRHrn2j6723",
+  "tool_use_id": "call_00_ET_pnMbd6Hy21fMWZRHrn2j6723",
+  "agent_type": "cli"
+ },
+ "read_whole": {
+  "session_id": "01a2aad8-008b-7cf3-9973-abb8f386586e",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad8-008b-7cf3-9973-abb8f386586e.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+   "file_path": "/home/me/work/sample.txt"
+  },
+  "tool_response": "   1→data line 1\n   2→data line 2\n   3→data line 3\n   4→data line 4\n   5→data line 5\n   6→data line 6\n   7→data line 7\n   8→data line 8\n   9→data line 9\n  10→data line 10\n  11→data line 11\n  12→data line 12\n  13→data line 13\n  14→data line 14\n  15→data line 15\n  16→data line 16\n  17→data line 17\n  18→data line 18\n  19→data line 19\n  20→data line 20\n  21→data line 21\n  22→data line 22\n  23→data line 23\n  24→data line 24\n  25→data line 25\n  26→data line 26\n  27→data line 27\n  28→data line 28\n  29→data line 29\n  30→data line 30\n  31→data line 31\n  32→data line 32\n  33→data line 33\n  34→data line 34\n  35→data line 35\n  36→data line 36\n  37→data line 37\n  38→data line 38\n  39→data line 39\n  40→data line 40\n  41→data line 41\n  42→data line 42\n  43→data line 43\n  44→data line 44\n  45→data line 45\n  46→data line 46\n  47→data line 47\n  48→data line 48\n  49→data line 49\n  50→data line 50\n  51→data line 51\n  52→data line 52\n  53→data line 53\n  54→data line 54\n  55→data line 55\n  56→data line 56\n  57→data line 57\n  58→data line 58\n  59→data line 59\n  60→data line 60",
+  "call_id": "call_00_iZvcJYOsn1RvBJEVVNsK4080",
+  "tool_use_id": "call_00_iZvcJYOsn1RvBJEVVNsK4080",
+  "agent_type": "cli"
+ },
+ "read_range": {
+  "session_id": "01a2aae3-18f2-7fdb-8da0-d175dee25d20",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-18f2-7fdb-8da0-d175dee25d20.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+   "file_path": "/home/me/work/sample.txt",
+   "offset": 58
+  },
+  "tool_response": "  58→data line 58\n  59→data line 59\n  60→data line 60",
+  "call_id": "call_00_ET_h4kDalstesmV7RIN6qLj3283",
+  "tool_use_id": "call_00_ET_h4kDalstesmV7RIN6qLj3283",
+  "agent_type": "cli"
+ },
+ "read_image": {
+  "session_id": "01a2aae3-18f2-7fdb-8da0-d175dee25d20",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-18f2-7fdb-8da0-d175dee25d20.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+   "file_path": "/home/me/work/dot.png"
+  },
+  "tool_response": "This is an image file. Use the ViewImage tool with the absolute path \"/home/me/work/dot.png\" to view its content.",
+  "call_id": "call_00_ATYkQE1XG30OnQUtuPEE3788",
+  "tool_use_id": "call_00_ATYkQE1XG30OnQUtuPEE3788",
+  "agent_type": "cli"
+ },
+ "read_error": {
+  "session_id": "01a2aae3-18f2-7fdb-8da0-d175dee25d20",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-18f2-7fdb-8da0-d175dee25d20.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+   "file_path": "/home/me/work/sample.txt",
+   "offset": 500
+  },
+  "tool_response": {
+   "is_error": true,
+   "tool_error_code": "1008",
+   "error": "Error reading file"
+  },
+  "call_id": "call_00_ET_0K6qOklFHy2w42fdlfKp4247",
+  "tool_use_id": "call_00_ET_0K6qOklFHy2w42fdlfKp4247",
+  "agent_type": "cli"
+ },
+ "grep": {
+  "session_id": "01a2aae3-1901-7dca-93ca-5766c3b4826c",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae3-1901-7dca-93ca-5766c3b4826c.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Grep",
+  "tool_input": {
+   "pattern": "needle",
+   "path": "many",
+   "output_mode": "content",
+   "-n": true
+  },
+  "tool_response": [
+   "/home/me/work/many/f031.txt:1:needle here",
+   "/home/me/work/many/f031.txt:2:needle here",
+   "/home/me/work/many/f031.txt:3:needle here",
+   "/home/me/work/many/f129.txt:1:needle here",
+   "/home/me/work/many/f129.txt:2:needle here",
+   "/home/me/work/many/f129.txt:3:needle here",
+   "/home/me/work/many/f030.txt:1:needle here",
+   "/home/me/work/many/f030.txt:2:needle here",
+   "/home/me/work/many/f030.txt:3:needle here",
+   "/home/me/work/many/f128.txt:1:needle here",
+   "/home/me/work/many/f128.txt:2:needle here",
+   "/home/me/work/many/f128.txt:3:needle here"
+  ],
+  "call_id": "call_00_ET_aQhwl4Ujye62sK8Ox06v1573",
+  "tool_use_id": "call_00_ET_aQhwl4Ujye62sK8Ox06v1573",
+  "agent_type": "cli"
+ },
+ "edit_failure": {
+  "session_id": "01a2aad9-0d88-710e-be96-1b2568cbcfc3",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad9-0d88-710e-be96-1b2568cbcfc3.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Edit",
+  "tool_input": {
+   "file_path": "/home/me/work/sample.txt",
+   "old_string": "zzz-not-there",
+   "new_string": "q"
+  },
+  "error": "String to replace not found in file. 当前文件内容与 old_string 不一致，请先 Read 最新内容再 Edit.\nString: \"zzz-not-there\"",
+  "tool_error_code": "4003",
+  "tool_error_name": "ReplaceNoMatchesError",
+  "call_id": "call_00_yRoOTy7FEKgIQ0LDOs7r9298",
+  "tool_use_id": "call_00_yRoOTy7FEKgIQ0LDOs7r9298",
+  "agent_type": "cli",
+  "is_interrupt": false
+ },
+ "mcp_texts": {
+  "session_id": "01a2aae5-2d1d-77bf-9ce7-2a2afdacf563",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d1d-77bf-9ce7-2a2afdacf563.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__tst__two_texts",
+  "tool_input": {},
+  "tool_response": [
+   {
+    "type": "text",
+    "text": "first block"
+   },
+   {
+    "type": "text",
+    "text": "second block"
+   }
+  ],
+  "call_id": "call_00_ET_5oRi2Nj3Y5CuwioBn2W10468",
+  "tool_use_id": "call_00_ET_5oRi2Nj3Y5CuwioBn2W10468",
+  "agent_type": "cli"
+ },
+ "mcp_image": {
+  "session_id": "01a2aae5-2d1d-77bf-9ce7-2a2afdacf563",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d1d-77bf-9ce7-2a2afdacf563.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "mcp__tst__with_image",
+  "tool_input": {},
+  "tool_response": [
+   {
+    "type": "text",
+    "text": "caption"
+   },
+   {
+    "type": "image",
+    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "mimeType": "image/png"
+   }
+  ],
+  "call_id": "call_00_ET_vMEHdHfkaOtilNCOTzRX8987",
+  "tool_use_id": "call_00_ET_vMEHdHfkaOtilNCOTzRX8987",
+  "agent_type": "cli"
+ },
+ "mcp_wrapper": {
+  "session_id": "01a2aae5-2d1d-77bf-9ce7-2a2afdacf563",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d1d-77bf-9ce7-2a2afdacf563.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "DeferExecuteTool",
+  "tool_input": {
+   "toolName": "mcp__tst__one_text",
+   "params": {}
+  },
+  "tool_response": "mcp row 1\nmcp row 2\nmcp row 3\nmcp row 4\nmcp row 5\nmcp row 6\nmcp row 7\nmcp row 8\nmcp row 9\nmcp row 10\nmcp row 11\nmcp row 12\nmcp row 13\nmcp row 14\nmcp row 15\nmcp row 16\nmcp row 17\nmcp row 18\nmcp row 19\nmcp row 20",
+  "call_id": "call_00_yolUQqt2PmKjJ20Tmc2A9589",
+  "tool_use_id": "call_00_yolUQqt2PmKjJ20Tmc2A9589",
+  "agent_type": "cli"
+ },
+ "tool_search": {
+  "session_id": "01a2aae5-2d1d-77bf-9ce7-2a2afdacf563",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-2d1d-77bf-9ce7-2a2afdacf563.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "ToolSearch",
+  "tool_input": {
+   "tool_names": [
+    "mcp__tst__one_text",
+    "mcp__tst__two_texts",
+    "mcp__tst__with_image",
+    "mcp__tst__fails",
+    "mcp__tst__structured"
+   ]
+  },
+  "tool_response": "Found 5 tool(s). Use DeferExecuteTool to invoke them.\n\n## mcp__tst__one_text\nTest tool one_text\n\nParameters:\n```json\n{\n  \"type\": \"object\",\n  \"required\": [],\n  \"properties\": {\n    \"path\": {\n      \"type\": \"string\"\n    }\n  },\n  \"additionalProperties\": true\n}\n```\n\n## mcp__tst__two_texts\nTest tool two_texts\n\nParameters:\n```json\n{\n  \"type\": \"object\",\n  \"required\": [],\n  \"properties\": {\n    \"path\": {\n   ",
+  "call_id": "call_00_waEVNDIyDTBCCFbFC8HN3187",
+  "tool_use_id": "call_00_waEVNDIyDTBCCFbFC8HN3187",
+  "agent_type": "cli"
+ },
+ "agent": {
+  "session_id": "01a2aad9-0cfc-7966-bcbf-d04513223dad",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad9-0cfc-7966-bcbf-d04513223dad.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Agent",
+  "tool_input": {
+   "description": "Run echo command",
+   "prompt": "Run the Bash command `echo from-sub` and report its exact output to me.",
+   "subagent_type": "Explore"
+  },
+  "tool_response": "The command output was:\n\n```\nfrom-sub\n```\n\n- Stdout: `from-sub`\n- Stderr: empty\n- Exit code: 0\n\n[Agent ID: agent-276f9106-9327-45e2-a827-78d57710ea6a]",
+  "call_id": "call_00_URuZ3g9oYYVHS8kXeTKu5862",
+  "tool_use_id": "call_00_URuZ3g9oYYVHS8kXeTKu5862",
+  "agent_type": "cli"
+ },
+ "parallel_first": {
+  "session_id": "01a2aad8-e54d-7b7d-a047-94f47965ca0c",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad8-e54d-7b7d-a047-94f47965ca0c.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo one",
+   "description": "Print one"
+  },
+  "tool_response": {
+   "exitCode": 0,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 39,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 4,
+   "stderr_bytes": 0,
+   "tool_error_code": "0",
+   "stdout": "one\n",
+   "stderr": ""
+  },
+  "call_id": "call_00_KF4oZnduBsgks5Z3mtkd7479",
+  "tool_use_id": "call_00_KF4oZnduBsgks5Z3mtkd7479",
+  "agent_type": "cli"
+ },
+ "parallel_second": {
+  "session_id": "01a2aad8-e54d-7b7d-a047-94f47965ca0c",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad8-e54d-7b7d-a047-94f47965ca0c.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo two",
+   "description": "Print two"
+  },
+  "tool_response": {
+   "exitCode": 0,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 26,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 4,
+   "stderr_bytes": 0,
+   "tool_error_code": "0",
+   "stdout": "two\n",
+   "stderr": ""
+  },
+  "call_id": "call_01_zVQPOPlv1xGHi1g9N5mL3702",
+  "tool_use_id": "call_01_zVQPOPlv1xGHi1g9N5mL3702",
+  "agent_type": "cli"
+ },
+ "subagent": {
+  "session_id": "01a2aada-6198-7793-a19c-61974cc4979c",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aada-6891-79d6-8976-bc0a2064f3f7.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo from-sub2",
+   "description": "Echo from-sub2 to stdout"
+  },
+  "tool_response": {
+   "exitCode": 0,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 33,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 10,
+   "stderr_bytes": 0,
+   "tool_error_code": "0",
+   "stdout": "from-sub2\n",
+   "stderr": ""
+  },
+  "call_id": "call_00_FZZDrn9hWxToxCNrt6Co2201",
+  "tool_use_id": "call_00_FZZDrn9hWxToxCNrt6Co2201",
+  "agent_type": "Explore",
+  "agent_id": "agent-6822cdaf-c411-481a-a2a1-ffd12fc39054"
+ },
+ "after_compact": {
+  "session_id": "01a2aae5-5421-7d54-a8f7-c7ec3eacb7da",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-5421-7d54-a8f7-c7ec3eacb7da.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+   "command": "echo after-compact",
+   "description": "Print after-compact"
+  },
+  "tool_response": {
+   "exitCode": 0,
+   "signal": null,
+   "interrupted": false,
+   "sandboxDenied": false,
+   "wallTimeMs": 65,
+   "stderrBytesTruncated": 0,
+   "stdoutBytesTruncated": 0,
+   "stdout_bytes": 14,
+   "stderr_bytes": 0,
+   "tool_error_code": "0",
+   "stdout": "after-compact\n",
+   "stderr": ""
+  },
+  "call_id": "call_00_19GrslJLNECXIXiZJTjF5451",
+  "tool_use_id": "call_00_19GrslJLNECXIXiZJTjF5451",
+  "agent_type": "cli"
+ },
+ "session_start": {
+  "session_id": "01a2aad7-44be-79c6-9b9d-5af6e399c9ac",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aad7-44be-79c6-9b9d-5af6e399c9ac.jsonl",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+ },
+ "session_start_compact": {
+  "session_id": "01a2aae5-5421-7d54-a8f7-c7ec3eacb7da",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-5421-7d54-a8f7-c7ec3eacb7da.jsonl",
+  "hook_event_name": "SessionStart",
+  "source": "compact"
+ },
+ "post_compact": {
+  "session_id": "01a2aae5-5421-7d54-a8f7-c7ec3eacb7da",
+  "transcript_path": "/home/me/.codebuddy/projects/home-me-work/01a2aae5-5421-7d54-a8f7-c7ec3eacb7da.jsonl",
+  "cwd": "/home/me/work",
+  "hook_event_name": "PostCompact",
+  "trigger": "manual",
+  "compact_summary": "<cb_summary>\nSummary of the conversation so far:\nThe conversation is between an AI agent and a user.\nUse this to get up "
+ }
+}
