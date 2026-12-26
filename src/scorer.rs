@@ -408,8 +408,14 @@ fn rank(
     items: usize,
     limit: Duration,
 ) -> Result<Vec<f64>, Failure> {
-    let mut request =
-        agent.post(address).config().timeout_global(Some(limit)).build().header("Content-Type", "application/json");
+    // The service ranks what is due first, and refuses at once what it could only finish late.
+    let mut request = agent
+        .post(address)
+        .config()
+        .timeout_global(Some(limit))
+        .build()
+        .header("Content-Type", "application/json")
+        .header("X-Timeout-Ms", limit.as_millis().to_string());
     if !token.is_empty() {
         request = request.header("Authorization", format!("Bearer {token}"));
     }
