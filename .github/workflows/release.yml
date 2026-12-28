@@ -1,0 +1,201 @@
+name: release
+
+# Every push is tested, built and installed; a tag `v*` is published as well.
+on: push
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag names the version in Cargo.toml
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: shellcheck scripts/*.sh
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked --no-fail-fast
+
+  build:
+    strategy:
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target "$TARGET" && rustup default stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --locked --release --target "$TARGET"
+        env:
+          # Without it the program needs the Visual C++ runtime, which Windows does not come with.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      - name: Pack
+        run: |
+          mkdir dist
+          cp README.md LICENSE LICENSE-omp dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/ztk.exe" dist
+            cd dist && 7z a "../ztk-$TARGET.zip" .
+          else
+            cp "target/$TARGET/release/ztk" dist
+            tar -czf "ztk-$TARGET.tar.gz" -C dist ztk README.md LICENSE LICENSE-omp
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ztk-${{ matrix.target }}
+          path: ztk-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+          merge-multiple: true
+      - run: |
+          cp scripts/* release
+          cd release && sha256sum ztk-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+
+  install:
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      ZTK_RELEASE_URL: http://127.0.0.1:8099
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - name: Serve the release
+        if: runner.os != 'Windows'
+        run: |
+          nohup python3 -m http.server 8099 --bind 127.0.0.1 --directory release > server.log 2>&1 &
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 -o /dev/null "$ZTK_RELEASE_URL/SHA256SUMS"
+      - name: Install, update and uninstall
+        if: runner.os != 'Windows'
+        run: |
+          export HOME=$RUNNER_TEMP/home SHELL=/bin/zsh
+          mkdir -p "$HOME/.claude" && printf 'echo mine' > "$HOME/.zshrc"
+          curl -fsSL "$ZTK_RELEASE_URL/install.sh" | sh
+          curl -fsSL "$ZTK_RELEASE_URL/install.sh" | sh
+          test "$(grep -c 'added by ztk' "$HOME/.zshrc")" = 1
+          "$HOME/.local/bin/ztk" install claude
+          grep -q "$HOME/.local/bin/ztk" "$HOME/.claude/settings.json"
+          curl -fsSL "$ZTK_RELEASE_URL/uninstall.sh" | sh
+          test ! -e "$HOME/.local/bin/ztk" && test ! -e "$HOME/.claude/settings.json"
+          test "$(cat "$HOME/.zshrc")" = 'echo mine'
+      - name: Refuse a damaged download
+        if: runner.os != 'Windows'
+        run: |
+          export HOME=$RUNNER_TEMP/damaged
+          mkdir "$HOME" && for file in release/ztk-*; do echo x >> "$file"; done
+          if sh release/install.sh; then exit 1; fi
+          test ! -e "$HOME/.local/bin/ztk"
+      - name: Install, update and uninstall (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: &windows |
+          $ErrorActionPreference = 'Stop'
+          $server = Start-Process python '-m http.server 8099 --bind 127.0.0.1 --directory release' -PassThru -WindowStyle Hidden
+          Start-Sleep 3
+          function Get-UserPath { (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
+          $before = Get-UserPath
+          $settings = "$env:USERPROFILE\.claude\settings.json"
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude" | Out-Null
+          irm "$env:ZTK_RELEASE_URL/install.ps1" | iex
+          $exe = "$env:LOCALAPPDATA\Programs\ztk\ztk.exe"
+          if ((Get-Command ztk).Source -ne $exe) { throw 'not on the PATH' }
+
+          # An update while an agent runs ztk.
+          $info = [Diagnostics.ProcessStartInfo]::new($exe, 'serve')
+          $info.UseShellExecute = $false
+          $info.RedirectStandardInput = $true
+          $running = [Diagnostics.Process]::Start($info)
+          irm "$env:ZTK_RELEASE_URL/install.ps1" | iex
+          if ($running.HasExited) { throw 'ztk serve did not keep running' }
+          if (@((Get-UserPath) -split ';' -eq "$env:LOCALAPPDATA\Programs\ztk").Count -ne 1) { throw 'PATH entry missing or repeated' }
+
+          ztk install claude
+          if ($LASTEXITCODE -ne 0) { throw 'ztk install failed' }
+          # The hook as Claude Code runs it: in Git Bash, and in PowerShell without it.
+          $command = (Get-Content -Raw $settings | ConvertFrom-Json).hooks.SessionStart[0].hooks[0].command
+          # From a file: a pipe of Windows PowerShell adds a byte order mark.
+          [IO.File]::WriteAllText("$PWD\event.json", '{"session_id":"s","hook_event_name":"SessionStart","source":"startup"}')
+          foreach ($run in @(@("$env:ProgramFiles\Git\bin\bash.exe", '-c'), @('powershell', '-NoProfile -Command'))) {
+            Start-Process $run[0] "$($run[1]) `"$command`"" -Wait -NoNewWindow -RedirectStandardInput event.json -RedirectStandardOutput answer.json
+            if ("$(Get-Content answer.json)" -notmatch 'additionalContext') { throw "$($run[0]) got no answer from $command" }
+          }
+
+          irm "$env:ZTK_RELEASE_URL/uninstall.ps1" | iex
+          $running.StandardInput.Close()
+          if (Test-Path "$env:LOCALAPPDATA\Programs\ztk") { throw 'the folder is still there' }
+          if (Test-Path $settings) { throw 'the hook is still there' }
+          if ((Get-UserPath) -ne $before) { throw "PATH was '$before' and is '$(Get-UserPath)'" }
+
+          Copy-Item release\SHA256SUMS SHA256SUMS
+          (Get-Content release\SHA256SUMS) -replace '^\w{4}', '0000' | Set-Content release\SHA256SUMS
+          $refused = $false
+          try { irm "$env:ZTK_RELEASE_URL/install.ps1" | iex } catch { $refused = "$_" -match 'checksum' }
+          Move-Item -Force SHA256SUMS release\SHA256SUMS
+          if (-not $refused -or (Test-Path $exe)) { throw 'a damaged download was installed' }
+          Stop-Process $server.Id
+      - name: Install, update and uninstall (PowerShell 7)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: *windows
+
+  publish:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: [check, test, install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+      - run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
