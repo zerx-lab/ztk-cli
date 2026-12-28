@@ -19,7 +19,7 @@ use crate::types::{CallContext, Message, Rank, Reason, Stats};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
     pub id: i64,
-    /// `pi`, `omp` or `codebuddy`.
+    /// `pi`, `omp`, `claude`, `opencode` or `codebuddy`.
     pub host: String,
     /// The host's own session id, with the subagent id appended when there is one.
     pub host_session: String,

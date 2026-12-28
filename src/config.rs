@@ -11,13 +11,42 @@ use anyhow::{Context, anyhow};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+/// Which service API the address speaks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Api {
+    /// The edge17 service itself: `/health`, `/v1/spotlight`.
+    #[default]
+    Edge17,
+    /// 蔷薇云 (qwld-cloud): `/api/health`, `/v1/rosehip/spotlight`, with an API key.
+    QwldCloud,
+}
+
+impl Api {
+    pub fn health_path(self) -> &'static str {
+        match self {
+            Api::Edge17 => "/health",
+            Api::QwldCloud => "/api/health",
+        }
+    }
+
+    pub fn spotlight_path(self) -> &'static str {
+        match self {
+            Api::Edge17 => "/v1/spotlight",
+            Api::QwldCloud => "/v1/rosehip/spotlight",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Base address of the edge17 service (`ZTK_URL`). Empty: cut by the no-score rules.
+    /// Base address of the service (`ZTK_URL`). Empty: cut by the no-score rules.
     pub url: String,
-    /// Bearer token (`ZTK_TOKEN`).
+    /// Bearer token (`ZTK_TOKEN`). An API key (`qk_…`) when `api` is `qwld-cloud`.
     pub token: String,
+    /// Which service runs at `url`.
+    pub api: Api,
     /// Longest wait for one ranking request.
     pub timeout_ms: u64,
     /// Tools to shape, by omp name; `*` for all.
@@ -45,6 +74,7 @@ impl Default for Config {
         Config {
             url: String::new(),
             token: String::new(),
+            api: Api::Edge17,
             timeout_ms: 3_000,
             tools: vec!["*".into()],
             holdout: 0.0,
@@ -372,6 +402,7 @@ mod tests {
         let config = Config {
             url: "http://127.0.0.1:8017".into(),
             token: "a \"quoted\"\ntoken".into(),
+            api: Api::QwldCloud,
             holdout: 0.25,
             tools: vec!["bash".into(), "read".into()],
             deny: vec![".env".into()],
@@ -413,6 +444,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("config.toml"), "seen = false\n").unwrap();
         assert_eq!(Config::load_file(dir.path()).unwrap(), Config { seen: false, ..Config::default() });
+        fs::write(dir.path().join("config.toml"), "api = \"qwld-cloud\"\n").unwrap();
+        assert_eq!(Config::load_file(dir.path()).unwrap().api, Api::QwldCloud);
+        fs::write(dir.path().join("config.toml"), "api = \"elsewhere\"\n").unwrap();
+        assert!(Config::load_file(dir.path()).is_err());
         fs::write(dir.path().join("config.toml"), "sene = false\n").unwrap();
         assert!(Config::load_file(dir.path()).is_err());
     }

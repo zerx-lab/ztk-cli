@@ -7,6 +7,7 @@ use super::cells;
 use super::detail::{Detail, Scroll};
 use super::theme::Theme;
 use super::zh;
+use crate::cloud;
 use crate::store::{CallRecord, Filter, Totals};
 
 /// Calls loaded at first and added each time the end comes near.
@@ -23,6 +24,7 @@ pub enum Request {
     Calls { filter: Filter, limit: usize },
     Open(i64),
     Stats { host: Option<String>, days: u32 },
+    Login { url: String, email: String, password: String },
 }
 
 #[derive(Debug)]
@@ -45,6 +47,87 @@ pub enum Reply {
         open: Option<i64>,
         error: String,
     },
+    /// `url` on success, the reason on failure.
+    Login(Result<String, String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LoginField {
+    Url,
+    Email,
+    Password,
+}
+
+#[derive(Debug)]
+pub struct Login {
+    pub open: bool,
+    pub url: String,
+    pub email: String,
+    pub password: String,
+    pub field: LoginField,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl Login {
+    fn new() -> Login {
+        Login {
+            open: false,
+            url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            field: LoginField::Url,
+            busy: false,
+            error: None,
+        }
+    }
+
+    fn show(&mut self, url: String) {
+        self.open = true;
+        self.url = url;
+        self.password.clear();
+        self.busy = false;
+        self.error = None;
+        self.field = if self.url.trim().is_empty() { LoginField::Url } else { LoginField::Email };
+    }
+
+    fn active_mut(&mut self) -> &mut String {
+        match self.field {
+            LoginField::Url => &mut self.url,
+            LoginField::Email => &mut self.email,
+            LoginField::Password => &mut self.password,
+        }
+    }
+
+    fn next(&mut self, back: bool) {
+        const FIELDS: [LoginField; 3] = [LoginField::Url, LoginField::Email, LoginField::Password];
+        let at = FIELDS.iter().position(|field| *field == self.field).unwrap_or(0);
+        let step = if back { FIELDS.len() - 1 } else { 1 };
+        self.field = FIELDS[(at + step) % FIELDS.len()];
+    }
+
+    fn submit(&mut self) -> Option<Request> {
+        let url = match cloud::normalize_url(&self.url) {
+            Ok(url) => url,
+            Err(error) => {
+                self.error = Some(format!("{error:#}"));
+                return None;
+            }
+        };
+        let email = self.email.trim().to_owned();
+        if email.is_empty() {
+            self.error = Some(zh::LOGIN_NO_EMAIL.into());
+            return None;
+        }
+        if self.password.is_empty() {
+            self.error = Some(zh::LOGIN_NO_PASSWORD.into());
+            return None;
+        }
+        self.url = url.clone();
+        self.busy = true;
+        self.error = None;
+        Some(Request::Login { url, email, password: self.password.clone() })
+    }
 }
 
 /// What became of a call.
@@ -244,6 +327,9 @@ pub struct App {
     pub calls: Calls,
     pub open: Open,
     pub stats: StatsView,
+    pub login: Login,
+    /// qwld-cloud address remembered from the config or the last sign-in.
+    cloud_url: String,
     /// A call was ever listed: the store is not empty.
     pub seen: bool,
     pub notice: Option<&'static str>,
@@ -276,6 +362,8 @@ impl App {
             },
             open: Open::Nothing,
             stats: StatsView { host: None, days: PERIODS[2], summary: None, scroll: Scroll::default() },
+            login: Login::new(),
+            cloud_url: String::new(),
             seen: false,
             notice: None,
             error: None,
@@ -293,6 +381,19 @@ impl App {
 
     fn ask_stats(&mut self) {
         self.requests.push(Request::Stats { host: self.stats.host.clone(), days: self.stats.days });
+    }
+
+    /// Sets the remembered qwld-cloud address and, when needed, opens the sign-in box.
+    pub fn configure_cloud(&mut self, url: String, ask: bool) {
+        self.cloud_url = url.clone();
+        if ask {
+            self.start_login(url);
+        }
+    }
+
+    fn start_login(&mut self, url: String) {
+        self.notice = None;
+        self.login.show(url);
     }
 
     pub fn apply(&mut self, reply: Reply) {
@@ -354,6 +455,22 @@ impl App {
                     self.error = Some(error);
                 }
             }
+            Reply::Login(result) => {
+                self.login.busy = false;
+                match result {
+                    Ok(url) => {
+                        self.cloud_url = url;
+                        self.login.open = false;
+                        self.login.password.clear();
+                        self.login.error = None;
+                        self.error = None;
+                        self.notice = Some(zh::LOGIN_OK);
+                    }
+                    Err(error) => {
+                        self.login.error = Some(cells::one_line(&error, LABEL_CHARS));
+                    }
+                }
+            }
         }
     }
 
@@ -362,6 +479,10 @@ impl App {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         if control && matches!(key.code, KeyCode::Char('c' | 'C')) {
             self.quit = true;
+            return;
+        }
+        if self.login.open {
+            self.login_key(key);
             return;
         }
         if self.editing {
@@ -395,6 +516,10 @@ impl App {
         match code {
             KeyCode::Char('q') => self.quit = true,
             KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('l') => {
+                let url = self.cloud_url.clone();
+                self.start_login(url);
+            }
             KeyCode::Char('1') => self.show(View::Calls),
             KeyCode::Char('2') => self.show(View::Detail),
             KeyCode::Char('3') => self.show(View::Stats),
@@ -413,6 +538,48 @@ impl App {
                 View::Detail => self.detail_key(code),
                 View::Stats => self.stats_key(code),
             },
+        }
+    }
+
+    fn login_key(&mut self, key: KeyEvent) {
+        if self.login.busy {
+            return;
+        }
+        let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => {
+                self.login.open = false;
+                self.login.password.clear();
+            }
+            KeyCode::Tab | KeyCode::Down => self.login.next(false),
+            KeyCode::BackTab | KeyCode::Up => self.login.next(true),
+            KeyCode::Enter => {
+                if let Some(request) = self.login.submit() {
+                    self.requests.push(request);
+                }
+            }
+            KeyCode::Char('u') if control => {
+                self.login.active_mut().clear();
+                self.login.error = None;
+            }
+            KeyCode::Backspace => {
+                self.login.active_mut().pop();
+                self.login.error = None;
+            }
+            KeyCode::Char(c) if !control => {
+                let field = self.login.field;
+                let limit = match field {
+                    LoginField::Url => 256,
+                    LoginField::Email => 254,
+                    LoginField::Password => 128,
+                };
+                let active = self.login.active_mut();
+                if active.chars().count() < limit {
+                    active.push(cells::safe(c));
+                }
+                self.login.error = None;
+            }
+            _ => {}
         }
     }
 

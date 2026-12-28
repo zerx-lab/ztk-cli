@@ -5,6 +5,7 @@
 
 pub mod archive;
 pub mod cli;
+pub mod cloud;
 pub mod config;
 pub mod engine;
 pub mod hosts;

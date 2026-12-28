@@ -8,7 +8,7 @@ pub type Hint = (&'static str, &'static str);
 
 pub const VIEWS: [&str; 3] = ["调用", "详情", "统计"];
 
-pub const COMMON_KEYS: &[Hint] = &[("?", "帮助"), ("q", "退出")];
+pub const COMMON_KEYS: &[Hint] = &[("l", "登录蔷薇云"), ("?", "帮助"), ("q", "退出")];
 pub const CALLS_KEYS: &[Hint] = &[("↑↓", "移动"), ("Enter", "打开"), ("/", "筛选"), ("Esc", "清除筛选")];
 pub const DETAIL_KEYS: &[Hint] =
     &[("n p", "隐藏处"), ("f", "折叠"), ("[ ]", "换一条"), ("Esc", "返回"), ("←→", "横移")];
@@ -16,11 +16,12 @@ pub const MODEL_KEYS: &[Hint] = &[("v", "回到原文"), ("[ ]", "换一条"), (
 pub const STATS_KEYS: &[Hint] = &[("←→", "周期"), ("↑↓", "工具"), ("Enter", "看它的调用")];
 pub const SEARCH_KEYS: &[Hint] = &[("Enter", "确定"), ("Esc", "清除"), ("↑↓", "移动")];
 pub const MENU_KEYS: &[Hint] = &[("↑↓", "选择"), ("Enter", "确定"), ("Esc", "取消")];
+pub const LOGIN_KEYS: &[Hint] = &[("Tab", "切换"), ("Enter", "登录"), ("Esc", "取消")];
 
 pub const HELP_TITLE: &str = " 按键 ";
 pub const HELP_CLOSE: &str = " 按任意键关闭 ";
 pub const HELP: [(&str, &[Hint]); 9] = [
-    ("通用", &[("1 2 3 Tab", "切换视图"), ("?", "帮助"), ("q", "退出")]),
+    ("通用", &[("1 2 3 Tab", "切换视图"), ("l", "登录蔷薇云"), ("?", "帮助"), ("q", "退出")]),
     ("", &[("↑↓ j k", "移动"), ("空格 PgUp PgDn", "翻页"), ("g G", "首尾")]),
     ("调用", &[("Enter", "打开"), ("/", "按文字筛选"), ("c", "仅裁剪过的")]),
     ("", &[("h", "宿主"), ("t", "工具"), ("Esc", "清除筛选")]),
@@ -33,12 +34,25 @@ pub const HELP: [(&str, &[Hint]); 9] = [
 
 pub const GUIDE_TITLE: &str = "还没有记录";
 pub const GUIDE_TEXT: &str = "安装钩子后，工具调用会自动出现在这里。";
-pub const GUIDE: [Hint; 4] = [
+pub const GUIDE: [Hint; 5] = [
+    ("ztk login", "登录蔷薇云，自动配置服务"),
     ("ztk install", "给找到的所有宿主安装"),
-    ("ztk install pi", "只装一个：pi、omp、codebuddy"),
+    ("ztk install pi", "只装一个：pi、omp、claude、opencode、codebuddy"),
     ("ztk config --url 地址", "设置评分服务"),
     ("ztk doctor", "检查服务、存储和钩子"),
 ];
+
+pub const LOGIN_TITLE: &str = " 登录蔷薇云 ";
+pub const LOGIN_LEAD: &str = "登录后自动开通 Rosehip 并创建本机密钥";
+pub const LOGIN_URL: &str = "服务地址";
+pub const LOGIN_EMAIL: &str = "邮箱";
+pub const LOGIN_PASSWORD: &str = "密码";
+pub const LOGIN_PLACEHOLDER_URL: &str = "https://你的蔷薇云地址";
+pub const LOGIN_PLACEHOLDER_EMAIL: &str = "you@example.com";
+pub const LOGIN_BUSY: &str = "正在登录…";
+pub const LOGIN_OK: &str = "已登录蔷薇云，评分服务已就绪";
+pub const LOGIN_NO_EMAIL: &str = "请填写邮箱";
+pub const LOGIN_NO_PASSWORD: &str = "请填写密码";
 
 pub const NOT_A_TERMINAL: &str = "界面需要在终端里运行；要看文字统计请用 ztk stats";
 pub const READER_STOPPED: &str = "读取存储的线程意外退出";
@@ -161,6 +175,10 @@ pub fn unreadable(error: &str) -> String {
 
 pub fn failed(error: &str) -> String {
     format!("读取失败: {error}")
+}
+
+pub fn login_failed(error: &str) -> String {
+    format!("✗ {error}")
 }
 
 pub fn saved(share: &str) -> String {

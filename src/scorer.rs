@@ -88,15 +88,18 @@ impl Edge17 {
         }
         let items = ["def size():", "    return 1"];
         let limit = self.wait(items.len());
-        let (agent, address) = (agent(base), format!("{base}/health"));
-        within(limit, move || health(agent, &address, limit)).with_context(|| format!("GET {base}/health failed"))?;
+        let health_path = self.config.api.health_path();
+        let (agent, address) = (agent(base), format!("{base}{health_path}"));
+        within(limit, move || health(agent, &address, limit))
+            .with_context(|| format!("GET {base}{health_path} failed"))?;
 
         let ctx = CallContext { intent: "locate a definition".into(), ..CallContext::default() };
         let body = self.body(&items, &ctx).context("the test request is too large")?;
         let started = Instant::now();
         let answer = self.ask(body, items.len(), limit);
         let took = started.elapsed();
-        answer.with_context(|| format!("POST {base}/v1/spotlight failed"))?;
+        let spotlight_path = self.config.api.spotlight_path();
+        answer.with_context(|| format!("POST {base}{spotlight_path} failed"))?;
         // The service works again, so the other processes need not wait for the breaker.
         self.settle(None);
         Ok(took)
@@ -148,7 +151,8 @@ impl Edge17 {
 
     fn ask(&self, body: Vec<u8>, items: usize, limit: Duration) -> Result<Vec<f64>, Failure> {
         let base = self.base();
-        let (agent, address) = (agent(base), format!("{base}/v1/spotlight"));
+        let path = self.config.api.spotlight_path();
+        let (agent, address) = (agent(base), format!("{base}{path}"));
         let token = self.config.token.trim().to_owned();
         within(limit, move || rank(agent, &address, &token, &body, items, limit))
     }
@@ -361,7 +365,7 @@ impl From<ureq::Error> for Failure {
 }
 
 /// The process's connections. Plain HTTP only goes to this machine or network, never through a proxy.
-fn agent(base: &str) -> &'static Agent {
+pub(crate) fn agent(base: &str) -> &'static Agent {
     static DIRECT: LazyLock<Agent> = LazyLock::new(|| client(false));
     static PROXIED: LazyLock<Agent> = LazyLock::new(|| client(true));
     let plain = base.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"));
@@ -914,6 +918,25 @@ mod tests {
         let error = client_of("http://example.com", &home).check().unwrap_err().to_string();
         assert!(error.contains("plain http to example.com"), "{error}");
         assert!(client_of("", &home).score_free());
+    }
+
+    #[test]
+    fn qwld_cloud_uses_its_gateway_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let stub = stub(vec![Some((200, r#"{"status":"ok"}"#.into())), scores("[1, 0.5]")]);
+        let config = Config {
+            url: stub.url.clone(),
+            token: "qk_test".into(),
+            api: crate::config::Api::QwldCloud,
+            timeout_ms: 2_000,
+            ..Config::default()
+        };
+        let edge = Edge17 { breaker: home.path().join("breaker"), ..Edge17::new(&config) };
+        edge.check().unwrap();
+        let (seen, _) = stub.served.join().unwrap();
+        assert!(seen[0].0.starts_with("GET /api/health HTTP/1.1\r\n"), "{}", seen[0].0);
+        assert!(seen[1].0.starts_with("POST /v1/rosehip/spotlight HTTP/1.1\r\n"), "{}", seen[1].0);
+        assert!(seen[1].0.to_ascii_lowercase().contains("authorization: bearer qk_test\r\n"), "{}", seen[1].0);
     }
 
     #[test]

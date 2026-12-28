@@ -1,5 +1,6 @@
 //! Command line. Without a command it opens the TUI.
 
+mod login;
 mod out;
 mod pipe;
 mod report;
@@ -32,6 +33,17 @@ pub struct Cli {
 pub enum Command {
     /// Live calls, cut details and statistics
     Tui,
+    /// Sign in to qwld-cloud and configure the service
+    Login {
+        /// qwld-cloud address, e.g. https://cloud.example
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        email: Option<String>,
+        /// Read the password from standard input
+        #[arg(long)]
+        password_stdin: bool,
+    },
     /// Set the service address and token
     Config {
         #[arg(long)]
@@ -40,7 +52,7 @@ pub enum Command {
         #[arg(long)]
         token_stdin: bool,
     },
-    /// Add the hook to pi, omp or codebuddy (default: every host found)
+    /// Add the hook to pi, omp, claude, opencode or codebuddy (default: every host found)
     Install { hosts: Vec<String> },
     /// Remove the hook
     Uninstall { hosts: Vec<String> },
@@ -125,6 +137,7 @@ pub fn main() -> ExitCode {
 /// `false` when the command reported failures itself.
 fn run(command: Command, out: &mut Out) -> anyhow::Result<bool> {
     match command {
+        Command::Login { url, email, password_stdin } => login::login(url, email, password_stdin, out)?,
         Command::Config { url, token_stdin } => setup::config(url, token_stdin, out)?,
         Command::Install { hosts } => return setup::install(&hosts, out),
         Command::Uninstall { hosts } => return setup::uninstall(&hosts, out),

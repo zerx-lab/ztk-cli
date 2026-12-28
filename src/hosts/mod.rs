@@ -1,8 +1,18 @@
-//! Host adapters. pi and omp load `assets/ztk.ts`, which talks to `ztk serve`; WorkBuddy CLI runs `ztk hook codebuddy`.
+//! Host adapters. pi and omp load `assets/ztk.ts`, which talks to `ztk serve`; Claude Code and WorkBuddy CLI run
+//! `ztk hook` themselves, and opencode does through `assets/opencode.ts`.
 
+use std::env;
+use std::ffi::OsStr;
+use std::path::Path;
+
+pub mod claude;
 pub mod codebuddy;
+mod hook;
+pub mod opencode;
 pub mod pi;
+mod script;
 pub mod serve;
+mod settings;
 
 /// Tells the model what the markers of a cut mean; hosts add it to the system prompt.
 pub const RULE: &str = include_str!("../../assets/rule.md");
@@ -18,7 +28,7 @@ pub enum Hook {
 
 /// One installed or installable host.
 pub trait Host {
-    /// `pi`, `omp` or `codebuddy`.
+    /// `pi`, `omp`, `claude`, `opencode` or `codebuddy`.
     fn name(&self) -> &'static str;
     /// Whether the host is on this machine.
     fn found(&self) -> bool;
@@ -30,5 +40,36 @@ pub trait Host {
 }
 
 pub fn all() -> Vec<Box<dyn Host>> {
-    vec![Box::new(pi::Pi), Box::new(pi::Omp), Box::new(codebuddy::CodeBuddy)]
+    vec![
+        Box::new(pi::Pi),
+        Box::new(pi::Omp),
+        Box::new(claude::Claude),
+        Box::new(opencode::OpenCode),
+        Box::new(codebuddy::CodeBuddy),
+    ]
+}
+
+/// Whether the host's folder exists or one of its programs is on the `PATH`.
+fn found(programs: &[&str], folder: &Path) -> bool {
+    folder.is_dir() || env::var_os("PATH").is_some_and(|path| on_path(programs, &path))
+}
+
+fn on_path(programs: &[&str], path: &OsStr) -> bool {
+    env::split_paths(path).any(|dir| programs.iter().any(|program| dir.join(program).is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn finds_a_binary_on_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env::join_paths([Path::new("/nonexistent"), dir.path()]).unwrap();
+        assert!(!on_path(&["other", "omp"], &path));
+        fs::write(dir.path().join("omp"), "").unwrap();
+        assert!(on_path(&["other", "omp"], &path));
+    }
 }

@@ -1,20 +1,13 @@
 //! Installs `assets/ztk.ts` for pi and omp, which load every file of their `extensions` folder.
 
 use std::env;
-use std::ffi::OsStr;
-use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use super::script::Script;
+use super::{Hook, Host, found};
 
-use super::{Hook, Host};
-
-const EXTENSION: &str = include_str!("../../assets/ztk.ts");
-/// Starts the first line of every version of the extension.
-const MARKER: &str = "// ztk extension for pi and omp.";
-/// Starts the line that names the binary to run.
-const BINARY: &str = "const ZTK = ";
+const EXTENSION: Script =
+    Script { source: include_str!("../../assets/ztk.ts"), marker: "// ztk extension for pi and omp." };
 
 pub struct Pi;
 pub struct Omp;
@@ -24,16 +17,16 @@ impl Host for Pi {
         "pi"
     }
     fn found(&self) -> bool {
-        found("pi", &pi_folder())
+        found(&["pi"], &pi_folder())
     }
     fn status(&self) -> anyhow::Result<Hook> {
-        status_in(&pi_folder(), &env::current_exe()?)
+        EXTENSION.status(&extension_path(&pi_folder()), &env::current_exe()?)
     }
     fn install(&self) -> anyhow::Result<PathBuf> {
-        install_in(&pi_folder(), &env::current_exe()?)
+        EXTENSION.install(extension_path(&pi_folder()), &env::current_exe()?)
     }
     fn uninstall(&self) -> anyhow::Result<Option<PathBuf>> {
-        uninstall_in(&pi_folder())
+        EXTENSION.uninstall(extension_path(&pi_folder()))
     }
 }
 
@@ -42,25 +35,17 @@ impl Host for Omp {
         "omp"
     }
     fn found(&self) -> bool {
-        found("omp", &omp_folder())
+        found(&["omp"], &omp_folder())
     }
     fn status(&self) -> anyhow::Result<Hook> {
-        status_in(&omp_folder(), &env::current_exe()?)
+        EXTENSION.status(&extension_path(&omp_folder()), &env::current_exe()?)
     }
     fn install(&self) -> anyhow::Result<PathBuf> {
-        install_in(&omp_folder(), &env::current_exe()?)
+        EXTENSION.install(extension_path(&omp_folder()), &env::current_exe()?)
     }
     fn uninstall(&self) -> anyhow::Result<Option<PathBuf>> {
-        uninstall_in(&omp_folder())
+        EXTENSION.uninstall(extension_path(&omp_folder()))
     }
-}
-
-fn found(binary: &str, agent: &Path) -> bool {
-    agent.is_dir() || env::var_os("PATH").is_some_and(|path| on_path(binary, &path))
-}
-
-fn on_path(binary: &str, path: &OsStr) -> bool {
-    env::split_paths(path).any(|dir| dir.join(binary).is_file())
 }
 
 fn pi_folder() -> PathBuf {
@@ -96,94 +81,15 @@ fn extension_path(agent: &Path) -> PathBuf {
     agent.join("extensions/ztk.ts")
 }
 
-/// The extension that runs `binary`.
-fn extension(binary: &Path) -> anyhow::Result<String> {
-    let binary = binary.to_str().with_context(|| format!("{} is not valid UTF-8", binary.display()))?;
-    let line = EXTENSION.lines().find(|line| line.starts_with(BINARY)).context("the extension names no binary")?;
-    Ok(EXTENSION.replacen(line, &format!("{BINARY}{};", serde_json::to_string(binary)?), 1))
-}
-
-/// Our installed extension, `None` without a file. A file of someone else is an error.
-fn installed(path: &Path) -> anyhow::Result<Option<String>> {
-    let text = match fs::read(path) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
-    };
-    if !text.starts_with(MARKER) {
-        bail!("{} was not written by ztk; move it away first", path.display());
-    }
-    Ok(Some(text))
-}
-
-fn status_in(agent: &Path, binary: &Path) -> anyhow::Result<Hook> {
-    let Some(text) = installed(&extension_path(agent))? else {
-        return Ok(Hook::Missing);
-    };
-    if text == extension(binary)? {
-        return Ok(Hook::Installed);
-    }
-    let runs = text.lines().find_map(|line| line.strip_prefix(BINARY)).map(|value| value.trim_end_matches(';'));
-    Ok(Hook::Stale(runs.and_then(|value| serde_json::from_str(value).ok()).unwrap_or_default()))
-}
-
-fn install_in(agent: &Path, binary: &Path) -> anyhow::Result<PathBuf> {
-    let path = extension_path(agent);
-    let text = extension(binary)?;
-    if installed(&path)?.is_none_or(|old| old != text) {
-        let dir = agent.join("extensions");
-        fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))?;
-    }
-    Ok(path)
-}
-
-fn uninstall_in(agent: &Path) -> anyhow::Result<Option<PathBuf>> {
-    let path = extension_path(agent);
-    // A file of someone else is not our hook.
-    if !matches!(installed(&path), Ok(Some(_))) {
-        return Ok(None);
-    }
-    fs::remove_file(&path).with_context(|| format!("cannot delete {}", path.display()))?;
-    Ok(Some(path))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn installs_updates_and_removes_its_own_file() {
+    fn the_extension_installs_as_ours() {
         let agent = tempfile::tempdir().unwrap();
-        let (old, new) = (Path::new("/opt/a \"b\"/ztk"), Path::new("/usr/bin/ztk"));
-        assert_eq!(status_in(agent.path(), new).unwrap(), Hook::Missing);
-
-        let path = install_in(agent.path(), old).unwrap();
-        assert_eq!(status_in(agent.path(), old).unwrap(), Hook::Installed);
-        assert_eq!(status_in(agent.path(), new).unwrap(), Hook::Stale("/opt/a \"b\"/ztk".into()));
-
-        install_in(agent.path(), new).unwrap();
-        assert_eq!(status_in(agent.path(), new).unwrap(), Hook::Installed);
-        let text = fs::read_to_string(&path).unwrap();
-        fs::write(&path, text + "// from an older version\n").unwrap();
-        assert_eq!(status_in(agent.path(), new).unwrap(), Hook::Stale("/usr/bin/ztk".into()));
-
-        assert_eq!(uninstall_in(agent.path()).unwrap(), Some(path.clone()));
-        assert!(!path.exists());
-        assert_eq!(uninstall_in(agent.path()).unwrap(), None);
-    }
-
-    #[test]
-    fn leaves_a_foreign_file_alone() {
-        let agent = tempfile::tempdir().unwrap();
-        let path = extension_path(agent.path());
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "export default () => {};\n").unwrap();
-
-        assert!(status_in(agent.path(), Path::new("/ztk")).is_err());
-        assert!(install_in(agent.path(), Path::new("/ztk")).is_err());
-        assert_eq!(uninstall_in(agent.path()).unwrap(), None);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "export default () => {};\n");
+        let path = EXTENSION.install(extension_path(agent.path()), Path::new("/usr/bin/ztk")).unwrap();
+        assert_eq!(EXTENSION.status(&path, Path::new("/usr/bin/ztk")).unwrap(), Hook::Installed);
     }
 
     #[test]
@@ -203,14 +109,5 @@ mod tests {
         assert_eq!(omp_folder_in(home, vars(&[("PI_PROFILE", "work"), ("PI_CODING_AGENT_DIR", "/x")])), work);
         let default = vars(&[("OMP_PROFILE", ""), ("PI_PROFILE", "work")]);
         assert_eq!(omp_folder_in(home, default), home.join(".omp/agent"));
-    }
-
-    #[test]
-    fn finds_a_binary_on_the_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = env::join_paths([Path::new("/nonexistent"), dir.path()]).unwrap();
-        assert!(!on_path("omp", &path));
-        fs::write(dir.path().join("omp"), "").unwrap();
-        assert!(on_path("omp", &path));
     }
 }

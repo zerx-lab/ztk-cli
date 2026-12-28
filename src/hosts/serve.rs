@@ -1,10 +1,9 @@
 //! The loop behind `ztk serve` (see [`crate::proto`]).
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::{self, BufRead, Write};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, ensure};
 use serde_json::Value;
@@ -12,14 +11,11 @@ use serde_json::Value;
 use super::RULE;
 use crate::archive::Archive;
 use crate::config::Config;
-use crate::engine::{Engine, ToolEvent};
+use crate::engine::Engine;
 use crate::proto::{Op, Reply, Request};
 use crate::store::Store;
-use crate::types::Plain;
 
 const LOCK_WAIT_MS: u64 = 2_000;
-/// Largest saved original that is shaped in place of the host's own cut.
-const FULL_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Answers requests until end of input. A bad request is answered with `error` and never ends the loop.
 pub fn serve(input: impl BufRead, output: impl Write) -> anyhow::Result<()> {
@@ -116,30 +112,13 @@ impl<F: Fn(&str, &str, &str) -> anyhow::Result<Engine>> Sessions<F> {
                 engine.sync(keep, add);
                 Ok(Reply::default())
             }
-            Op::Result { call, tool, args, intent, text, full_path, read, raw, exit_code } => {
+            Op::Result(result) => {
                 let lock_wait_ms = self.lock_wait_ms;
                 let OpenSession { engine, cwd } = self.current()?;
                 let Some(_lock) = engine.store.lock(engine.session.id, lock_wait_ms)? else {
                     return Ok(Reply::default());
                 };
-                let (text, plain) = match full_path.and_then(|path| longer_original(&cwd.join(path), &text)) {
-                    // `tokens: 0` leaves the count to the engine.
-                    Some(full) => (full, Some(Plain { text, tokens: 0, width_cut: false })),
-                    None => (text, None),
-                };
-                let event = ToolEvent {
-                    call_id: call,
-                    tool,
-                    args,
-                    intent,
-                    cwd: cwd.clone(),
-                    text,
-                    read,
-                    raw,
-                    exit_code,
-                    plain,
-                };
-                let text = engine.shape(event)?;
+                let text = engine.shape(result.into_event(cwd.clone()))?;
                 engine.save()?;
                 Ok(Reply { text, ..Reply::default() })
             }
@@ -151,18 +130,11 @@ impl<F: Fn(&str, &str, &str) -> anyhow::Result<Engine>> Sessions<F> {
     }
 }
 
-/// The file at `path` when it holds more than `text` and is not too large to shape.
-fn longer_original(path: &Path, text: &str) -> Option<String> {
-    let file = fs::metadata(path).ok()?;
-    if !file.is_file() || file.len() > FULL_BYTES || file.len() <= text.len() as u64 {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    Some(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use super::*;
     use crate::shape::tokens::count_tokens;
     use crate::store::Filter;

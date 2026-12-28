@@ -1,32 +1,41 @@
 //! WorkBuddy CLI (CodeBuddy Code): command hooks in `~/.codebuddy/settings.json`.
 
 mod result;
-mod settings;
 mod transcript;
 
 use std::env;
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::Context;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Map;
 
-use super::{Hook, Host, RULE};
-use crate::archive::Archive;
+use super::hook::{self, Cli, Cut};
+use super::settings::Settings;
+use super::{Hook, Host, found};
 use crate::config::{self, Config};
-use crate::engine::Engine;
-use crate::shape::context::message_texts;
-use crate::shape::state::{Seen, note_shown};
-use crate::store::Store;
-use crate::types::Message;
-use result::Shapeable;
 
-const LOCK_WAIT_MS: u64 = if cfg!(test) { 50 } else { 5_000 };
-/// The CLI stores a result of 50 KiB or more as a short preview, which is all a resumed session gets.
-const MAX_BYTES: usize = 50 * 1024;
-/// How much of the user's request, and of a call's description, tells what the call is for.
-const PURPOSE_PART_CHARS: usize = 300;
+const CLI: Cli = Cli {
+    name: "codebuddy",
+    shapeable: result::shapeable,
+    messages: |input| transcript::messages(&transcript::path(input)?, input.call()),
+    answer: |_, cut| match cut {
+        Cut::Text(text) => Some(Map::from_iter([("updatedToolOutput".to_owned(), text.into())])),
+        Cut::Run(..) => None,
+    },
+    // It stores a result of 50 KiB or more as a short preview, which is all a resumed session gets.
+    max_bytes: 50 * 1024,
+};
+
+/// The tools `hook::tool_name` knows.
+const TOOLS: &str = "Bash|Read|Grep|Glob|Edit|MultiEdit|Write|Agent|Task|WebFetch|WebSearch|mcp__.*";
+const SETTINGS: Settings = Settings {
+    arguments: " hook codebuddy",
+    events: &[
+        ("PostToolUse", Some(TOOLS)),
+        ("PostToolUseFailure", Some(TOOLS)),
+        ("SessionStart", None),
+        ("PostCompact", None),
+    ],
+};
 
 pub struct CodeBuddy;
 
@@ -35,18 +44,16 @@ impl Host for CodeBuddy {
         "codebuddy"
     }
     fn found(&self) -> bool {
-        let is_in = |dir: PathBuf| ["codebuddy", "cbc"].iter().any(|name| dir.join(name).is_file());
-        let on_path = |path: OsString| env::split_paths(&path).any(is_in);
-        folder().is_dir() || env::var_os("PATH").is_some_and(on_path)
+        found(&["codebuddy", "cbc"], &folder())
     }
     fn status(&self) -> anyhow::Result<Hook> {
-        settings::status_in(&folder(), &config::home(), &env::current_exe()?)
+        SETTINGS.status(&folder(), &config::home(), &env::current_exe()?)
     }
     fn install(&self) -> anyhow::Result<PathBuf> {
-        settings::install_in(&folder(), &config::home(), &env::current_exe()?)
+        SETTINGS.install(&folder(), &config::home(), &env::current_exe()?)
     }
     fn uninstall(&self) -> anyhow::Result<Option<PathBuf>> {
-        settings::uninstall_in(&folder(), &config::home())
+        SETTINGS.uninstall(&folder(), &config::home())
     }
 }
 
@@ -58,159 +65,22 @@ fn folder() -> PathBuf {
     }
 }
 
-/// The fields we use of a hook's input.
-#[derive(Deserialize)]
-struct Input {
-    session_id: String,
-    hook_event_name: String,
-    transcript_path: Option<PathBuf>,
-    cwd: Option<PathBuf>,
-    /// Set in subagents only.
-    agent_id: Option<String>,
-    /// Of SessionStart: `startup`, `resume`, `clear` or `compact`.
-    source: Option<String>,
-    #[serde(default)]
-    tool_name: String,
-    #[serde(default)]
-    tool_input: Value,
-    #[serde(default)]
-    tool_response: Value,
-    /// Of PostToolUseFailure.
-    error: Option<String>,
-    call_id: Option<String>,
-}
-
-impl Input {
-    fn call(&self) -> &str {
-        self.call_id.as_deref().unwrap_or_default()
-    }
-
-    /// SessionStart names no folder, but every hook runs in it.
-    fn cwd(&self) -> PathBuf {
-        self.cwd.clone().or_else(|| env::current_dir().ok()).unwrap_or_default()
-    }
-
-    /// A subagent has a context of its own, so it is a session of its own.
-    fn session(&self) -> String {
-        match &self.agent_id {
-            Some(agent) => format!("{}/{agent}", self.session_id),
-            None => self.session_id.clone(),
-        }
-    }
-
-    /// The path given to a subagent's hook names no file; its transcript is in a folder of the main session.
-    fn transcript(&self) -> Option<PathBuf> {
-        let path = self.transcript_path.as_ref()?;
-        Some(match &self.agent_id {
-            Some(agent) => path.with_file_name(&self.session_id).join("subagents").join(format!("{agent}.jsonl")),
-            None => path.clone(),
-        })
-    }
-}
-
 /// Handles one hook event: its JSON in, the JSON to print out (`None` prints nothing).
 pub fn hook(input: &str) -> anyhow::Result<Option<String>> {
-    hook_in(&config::home(), Config::load()?, input)
-}
-
-fn hook_in(home: &Path, config: Config, input: &str) -> anyhow::Result<Option<String>> {
-    let input: Input = serde_json::from_str(input).context("reading the hook's input")?;
-    let (field, text) = match input.hook_event_name.as_str() {
-        "PostToolUse" | "PostToolUseFailure" => ("updatedToolOutput", shape(home, config, &input)?),
-        "SessionStart" => {
-            // Housekeeping must not fail the hook.
-            let _ = Archive::prune_daily(home, config.keep_days);
-            match input.source.as_deref() {
-                Some("clear" | "compact") => reset(home, &input)?,
-                Some("resume") => resume(home, config, &input)?,
-                // A new session has a new id, so nothing is stored for it.
-                _ => {}
-            }
-            ("additionalContext", Some(RULE.to_owned()))
-        }
-        "PostCompact" => {
-            reset(home, &input)?;
-            return Ok(None);
-        }
-        _ => return Ok(None),
-    };
-    Ok(text.map(|text| {
-        json!({ "hookSpecificOutput": { "hookEventName": input.hook_event_name, field: text } }).to_string()
-    }))
-}
-
-fn reset(home: &Path, input: &Input) -> anyhow::Result<()> {
-    let store = Store::open_in(home)?;
-    let session = store.session("codebuddy", &input.session(), &input.cwd().to_string_lossy())?.id;
-    // A call that still holds the lock would save its state over the reset. Past the wait, reset anyway.
-    let _lock = store.lock(session, LOCK_WAIT_MS)?;
-    store.reset_context(session)
-}
-
-/// The CLI's descriptions name the action ("Run the tests"), not what the agent looks for; the user's last request does.
-fn purpose(description: &str, messages: &[Message]) -> String {
-    let requests = messages.iter().rev().filter(|message| message.role == "user" && !message.synthetic);
-    let request = requests.map(|message| message_texts(message).join("\n")).find(|text| !text.trim().is_empty());
-    let part = |text: &str| text.trim().chars().take(PURPOSE_PART_CHARS).collect::<String>();
-    format!("{}\n{}", part(&request.unwrap_or_default()), part(description)).trim().to_owned()
-}
-
-/// The CLI may have been killed before it stored results that we counted as shown.
-fn resume(home: &Path, config: Config, input: &Input) -> anyhow::Result<()> {
-    let store = Store::open_in(home)?;
-    let (name, cwd) = (input.session(), input.cwd().to_string_lossy().into_owned());
-    let session = store.session("codebuddy", &name, &cwd)?.id;
-    // As in `reset`.
-    let _lock = store.lock(session, LOCK_WAIT_MS)?;
-    let mut engine = Engine::open(config, store, "codebuddy", &name, &cwd)?;
-    engine.resume();
-    engine.save()
-}
-
-fn shape(home: &Path, config: Config, input: &Input) -> anyhow::Result<Option<String>> {
-    let Some(Shapeable { mut event, before, after }) = result::shapeable(input) else {
-        return Ok(None);
-    };
-    let store = Store::open_in(home)?;
-    let (name, cwd) = (input.session(), event.cwd.to_string_lossy().into_owned());
-    let session = store.session("codebuddy", &name, &cwd)?.id;
-    // Taken before the engine loads the state: parallel calls run their hooks at the same time.
-    let Some(_lock) = store.lock(session, LOCK_WAIT_MS)? else {
-        return Ok(None);
-    };
-    let mut engine = Engine::open(config, store, "codebuddy", &name, &cwd)?;
-    match input.transcript().and_then(|path| transcript::messages(&path, input.call())) {
-        Some(messages) => {
-            event.intent = event.intent.map(|description| purpose(&description, &messages));
-            engine.sync(0, messages);
-        }
-        None => {
-            // Without the context nothing earlier may count as seen.
-            engine.sync(0, Vec::new());
-            engine.state.provisional = Seen::default();
-            engine.state.pending.clear();
-        }
-    }
-    // The CLI's form of the same lines; the preview of a saved output holds fewer.
-    let whole = event.plain.as_ref().is_some_and(|plain| !plain.width_cut).then(|| event.text.clone());
-    let shaped = engine.shape(event)?.map(|text| [before, text, after].concat()).filter(|text| text.len() < MAX_BYTES);
-    // The engine noted an uncut result in the CLI's form, in which a parallel call would not find its lines. It noted
-    // nothing for a call the config excludes.
-    if let (None, Some(whole)) = (&shaped, whole)
-        && engine.state.pending.contains_key(input.call())
-    {
-        note_shown(&mut engine.state, &whole, Some(input.call()));
-    }
-    engine.save()?;
-    Ok(shaped)
+    hook::answer(&CLI, &config::home(), Config::load()?, input)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
 
+    use serde_json::{Value, json};
+
+    use super::super::RULE;
+    use super::super::hook::Input;
     use super::*;
-    use crate::store::{CallRecord, Filter};
+    use crate::store::{CallRecord, Filter, Store};
 
     const PAYLOADS: &str = include_str!("../../tests/fixtures/codebuddy/payloads.json");
     const PARALLEL: &str = include_str!("../../tests/fixtures/codebuddy/parallel.jsonl");
@@ -238,7 +108,7 @@ mod tests {
 
     fn run(home: &Path, input: &Value) -> Option<Value> {
         let config = Config { score_free: 1.0, ..Config::default() };
-        let answer = hook_in(&home.join(".ztk"), config, &input.to_string()).unwrap()?;
+        let answer = hook::answer(&CLI, &home.join(".ztk"), config, &input.to_string()).unwrap()?;
         Some(serde_json::from_str::<Value>(&answer).unwrap()["hookSpecificOutput"].take())
     }
 
@@ -255,7 +125,7 @@ mod tests {
 
     fn write_transcript(input: &Value, transcript: &str) {
         let input: Input = serde_json::from_value(input.clone()).unwrap();
-        let path = input.transcript().unwrap();
+        let path = transcript::path(&input).unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, transcript).unwrap();
     }

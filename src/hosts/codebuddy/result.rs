@@ -1,65 +1,15 @@
 //! One finished tool call: the CLI's hook input as a [`ToolEvent`].
 
 use std::borrow::Cow;
-use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
-use super::Input;
-use crate::engine::ToolEvent;
+use crate::hosts::hook::{Input, Shapeable, joined_texts};
 use crate::types::{Plain, ReadWindow};
 
-/// Largest saved output that is shaped in place of its preview.
-const FULL_BYTES: u64 = 4 * 1024 * 1024;
 /// Starts the stand-in for a command output the CLI saved to a file.
 const PERSISTED: &str = "<persisted-output>\n";
-
-/// omp's name for a tool whose results we shape. The others answer with instructions, tool schemas or state that must
-/// stay whole; `DeferExecuteTool` repeats the result of the MCP tool it ran, which had its own event.
-pub(super) fn tool_name(host_tool: &str) -> Option<&str> {
-    Some(match host_tool {
-        "Bash" => "bash",
-        "Read" => "read",
-        "Grep" => "grep",
-        "Glob" => "glob",
-        "Edit" | "MultiEdit" => "edit",
-        "Write" => "write",
-        "Agent" | "Task" => "task",
-        "WebFetch" => "web_fetch",
-        "WebSearch" => "web_search",
-        mcp if mcp.starts_with("mcp__") => mcp,
-        _ => return None,
-    })
-}
-
-/// The arguments under omp's names.
-pub(super) fn arguments(host_tool: &str, input: &Value) -> Value {
-    let Value::Object(input) = input else {
-        return Value::Object(Map::new());
-    };
-    match host_tool {
-        "Bash" => json!({ "command": input.get("command") }),
-        "Read" => json!({ "path": read_target(input) }),
-        "Edit" | "MultiEdit" | "Write" => {
-            let renamed = |key: &String| if key == "file_path" { "path".to_owned() } else { key.clone() };
-            Value::Object(input.iter().map(|(key, value)| (renamed(key), value.clone())).collect())
-        }
-        _ => Value::Object(input.clone()),
-    }
-}
-
-/// `path`, or `path:A-B` for a range.
-fn read_target(input: &Map<String, Value>) -> Option<String> {
-    let path = input.get("file_path")?.as_str()?;
-    let number = |key: &str| input.get(key).and_then(Value::as_u64).filter(|&n| n > 0);
-    let first = number("offset").unwrap_or(1);
-    Some(match number("limit") {
-        Some(limit) => format!("{path}:{first}-{}", first.saturating_add(limit - 1)),
-        None if number("offset").is_some() => format!("{path}:{first}-"),
-        None => path.to_owned(),
-    })
-}
 
 /// A result in the form it is shaped in, so that lines the model has seen in one form are found in another: `N→` of the
 /// Read tool as `N:`, a search's JSON list as lines, a command's output without its labels.
@@ -87,37 +37,19 @@ fn numbered(line: &str) -> Option<(usize, &str)> {
     Some((number.trim_start_matches(' ').parse().ok()?, content))
 }
 
-/// A result to shape, and what the model must get around whatever is left of it.
-pub(super) struct Shapeable {
-    pub event: ToolEvent,
-    pub before: String,
-    pub after: String,
-}
-
-/// `None` for a result to leave alone: one of a tool we do not shape, or of a form we do not know.
 pub(super) fn shapeable(input: &Input) -> Option<Shapeable> {
-    let tool = tool_name(&input.tool_name)?;
-    let args = arguments(&input.tool_name, &input.tool_input);
-    let field = |key: &str| input.tool_input.get(key).and_then(Value::as_str).map(str::to_owned);
-    let event = ToolEvent {
-        call_id: input.call().to_owned(),
-        tool: tool.to_owned(),
-        args,
-        intent: field("description").filter(|_| matches!(tool, "bash" | "task")),
-        cwd: input.cwd(),
-        ..ToolEvent::default()
-    };
-    let mut result = Shapeable { event, before: String::new(), after: String::new() };
+    let mut result = Shapeable::new(input)?;
     let event = &mut result.event;
+    let tool = event.tool.clone();
 
     if input.hook_event_name == "PostToolUseFailure" {
         // The model needs all of what is wrong with its edit.
-        let error = input.error.as_ref().filter(|_| !matches!(tool, "edit" | "write"))?;
+        let error = input.error.as_ref().filter(|_| !matches!(tool.as_str(), "edit" | "write"))?;
         event.text = error.clone();
         event.plain = plain(format!("Error: {error}"));
         return Some(result);
     }
-    match (tool, &input.tool_response) {
+    match (tool.as_str(), &input.tool_response) {
         ("bash", Value::Object(response)) => command_output(input, response, &mut result)?,
         ("bash", _) => return None,
         ("read", Value::String(text)) => {
@@ -127,11 +59,11 @@ pub(super) fn shapeable(input: &Input) -> Option<Shapeable> {
             event.text = shown.join("\n");
             event.plain = plain(text.clone());
             event.read = Some(ReadWindow {
-                path: field("file_path")?,
+                path: input.argument("file_path")?.to_owned(),
                 lines,
                 shown,
                 first_line,
-                selected: ["offset", "limit"].iter().any(|key| input.tool_input.get(key).is_some_and(Value::is_number)),
+                selected: input.selects_lines(),
             });
         }
         ("grep" | "glob", Value::Array(found)) => {
@@ -147,13 +79,7 @@ pub(super) fn shapeable(input: &Input) -> Option<Shapeable> {
             result.after = text[id..].to_owned();
         }
         (_, Value::String(text)) => event.text.clone_from(text),
-        (mcp, Value::Array(blocks)) if mcp.starts_with("mcp__") => {
-            let text = |block: &Value| {
-                let is_text = block.get("type")?.as_str()? == "text";
-                block.get("text")?.as_str().filter(|_| is_text).map(str::to_owned)
-            };
-            event.text = blocks.iter().map(text).collect::<Option<Vec<_>>>()?.join("\n");
-        }
+        (mcp, Value::Array(blocks)) if mcp.starts_with("mcp__") => event.text = joined_texts(blocks)?,
         _ => return None,
     }
     (!result.event.text.is_empty()).then_some(result)
@@ -222,26 +148,21 @@ fn command_output(input: &Input, response: &Map<String, Value>, result: &mut Sha
     Some(())
 }
 
-/// The whole output behind a preview. Only a file the CLI wrote for this session is read.
+/// The whole output behind a preview.
 fn saved_output(input: &Input, preview: &str) -> Option<String> {
     let head = preview.strip_prefix(PERSISTED)?.lines().next()?;
-    let path = Path::new(head.split_once("Full output saved to: ")?.1);
-    let session = input.transcript_path.as_ref()?.with_file_name(&input.session_id);
-    let is_saved_result = path.starts_with(&session)
-        && path.components().any(|part| part.as_os_str() == "tool-results")
-        && !path.components().any(|part| part == Component::ParentDir);
-    let file = fs::symlink_metadata(path).ok()?;
-    if !is_saved_result || !file.is_file() || file.len() > FULL_BYTES {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&fs::read(path).ok()?).into_owned();
-    Some(text.trim_end_matches('\n').to_owned())
+    input.saved_output(Path::new(head.split_once("Full output saved to: ")?.1))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use serde_json::json;
+
     use super::super::tests::payload;
     use super::*;
+    use crate::hosts::hook::arguments;
 
     const HOME: &str = "/home/me";
 

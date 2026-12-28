@@ -3,6 +3,7 @@
 mod calls;
 mod detail;
 mod kit;
+mod login;
 mod stats;
 
 use ratatui::Frame;
@@ -55,9 +56,10 @@ impl App {
         if let Some(menu) = &mut self.menu {
             draw_menu(menu, drawn.menus, buf, below(body, 1), theme);
         }
+        let login_cursor = self.login.open.then(|| login::draw(&self.login, buf, area, theme)).flatten();
         if self.help {
             draw_help(buf, area, theme);
-        } else if let Some(cursor) = drawn.cursor {
+        } else if let Some(cursor) = login_cursor.or(drawn.cursor) {
             frame.set_cursor_position(cursor);
         }
     }
@@ -72,7 +74,9 @@ impl App {
             put_fit(buf, area, notice, theme.warn);
             return;
         }
-        let keys = if self.menu.is_some() {
+        let keys = if self.login.open {
+            zh::LOGIN_KEYS
+        } else if self.menu.is_some() {
             zh::MENU_KEYS
         } else if self.editing {
             zh::SEARCH_KEYS
@@ -121,7 +125,7 @@ fn draw_guide(buf: &mut Buffer, area: Rect, theme: &Theme) {
 }
 
 /// An empty box with round corners; returns the area inside, one blank cell off its sides.
-fn open_box(buf: &mut Buffer, frame: Rect, block: Block, theme: &Theme) -> Rect {
+pub(super) fn open_box(buf: &mut Buffer, frame: Rect, block: Block, theme: &Theme) -> Rect {
     Clear.render(frame, buf);
     let block = block.border_type(BorderType::Rounded).border_style(theme.hidden).title_style(theme.strong);
     let inner = block.inner(frame);

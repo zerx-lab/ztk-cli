@@ -7,6 +7,7 @@ pub mod context;
 pub mod docs;
 pub mod dumps;
 pub mod lines;
+pub mod one_run;
 pub mod outline;
 pub mod run;
 pub mod selector;
@@ -554,6 +555,15 @@ fn overlaps<'s>(
     })
 }
 
+/// Whether these lines hold enough of those a cut hid before for the agent to be asking again.
+pub fn asks_again(lines: &[String], state: &ShapeState) -> bool {
+    if state.hidden.is_empty() {
+        return false;
+    }
+    let keys: HashSet<String> = lines.iter().map(|l| norm(l)).filter(|key| len16(key) >= AGAIN_CHARS).collect();
+    overlaps(keys.iter(), &state.hidden, 0.2)
+}
+
 /// An undecided line shows, as the base layers left it.
 fn shows(reason: Option<Reason>) -> bool {
     reason.is_none_or(Reason::shows)
@@ -647,14 +657,7 @@ fn shape_subject(
     let base = if short { Base::unchanged(subject, spans, false) } else { base_layers(run, subject, spans)? };
     let Base { lines: original, spans, peaks: source_peaks, scores: view_scores, mut steps, recovery } = base;
     // A full rerun also brings back previously hidden lines. Only narrow results qualify by content.
-    let asks_again = || {
-        if state.hidden.is_empty() || len16(&input.text) > EXEMPT_MAX {
-            return false;
-        }
-        let keys: HashSet<String> = subject.iter().map(|l| norm(l)).filter(|key| len16(key) >= AGAIN_CHARS).collect();
-        overlaps(keys.iter(), &state.hidden, 0.2)
-    };
-    if recovery || asks_again() {
+    if recovery || (len16(&input.text) <= EXEMPT_MAX && asks_again(subject, state)) {
         bump(run, "reasks", 1);
         return Ok(None);
     }
@@ -1340,6 +1343,7 @@ fn trace_lines<S: AsRef<str>>(
 
 #[cfg(test)]
 mod tests {
+    use super::one_run::LineRun;
     use super::*;
 
     /// Scores the line with `BEST` 1.0 and the others at most 0.13, the better ones scattered.
@@ -1377,6 +1381,44 @@ mod tests {
         };
         let (ctx, state, cuts) = (CallContext::default(), ShapeState::default(), CallCuts::default());
         shape_block(&input, &ctx, &Fixed { pins }, &state, &cuts, &Nowhere, false, None).unwrap().outcome.text
+    }
+
+    #[test]
+    fn a_read_in_one_run_shows_the_best_line_and_all_lines_around_it() {
+        const FIRST: usize = 101;
+        let page = |lines: Vec<String>| {
+            let shown: Vec<String> =
+                lines.iter().enumerate().map(|(i, line)| format!("{}:{line}", FIRST + i)).collect();
+            let text = shown.join("\n");
+            let read = ReadWindow { path: "/notes.log".into(), lines, shown, first_line: FIRST, selected: false };
+            ShapeInput { tool: "read".into(), text, read: Some(read), cwd: Some("/".into()), ..ShapeInput::default() }
+        };
+        let in_one_run = |input: &ShapeInput| {
+            let (ctx, state, cuts) = (CallContext::default(), ShapeState::default(), CallCuts::default());
+            let block = shape_block(input, &ctx, &Fixed { pins: 1 }, &state, &cuts, &Nowhere, false, None).unwrap();
+            let (block, run) = block.into_one_run(input);
+            (block.outcome, run)
+        };
+
+        let filler = |i: usize| format!("{} item {i} {}", "ab".repeat(1 + i * 7 % 11), "cd".repeat(1 + i * 5 % 13));
+        let mut lines: Vec<String> = (0..2_000).map(filler).collect();
+        lines[1_200] = "BEST upload of chunk 8841 failed: checksum mismatch".into();
+        let input = page(lines);
+        let (outcome, run) = in_one_run(&input);
+        let shown = &input.read.as_ref().unwrap().shown;
+        match run {
+            Some(LineRun { first, last, others }) => {
+                assert!((first..=last).contains(&(FIRST + 1_200)), "{first}-{last}");
+                assert!(others.iter().all(|&(from, to)| from <= to && (to < first || from > last)), "{others:?}");
+                assert_eq!(outcome.text, shown[first - FIRST..=last - FIRST].join("\n"));
+                assert!(outcome.out_tokens < outcome.in_tokens);
+            }
+            None => panic!("a long read is cut"),
+        }
+
+        let short = page((0..5).map(filler).collect());
+        let (outcome, run) = in_one_run(&short);
+        assert_eq!((outcome.text, run), (short.text, None));
     }
 
     fn assert_only_a_pin_shows_the_best(lines: &[String]) {

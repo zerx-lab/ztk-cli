@@ -220,7 +220,8 @@ pub type Stats = BTreeMap<String, i64>;
 #[serde(rename_all = "camelCase")]
 pub struct ShapeOutcome {
     pub text: String,
-    /// `outline`, `docs`, `tests`, `dump`, `window`, `seen`, `lines`, `raw-truncated`, `plain-cap`, or only `none`.
+    /// `outline`, `docs`, `tests`, `dump`, `window`, `seen`, `lines`, `raw-truncated`, `plain-cap`, `run`, or only
+    /// `none`.
     pub steps: Vec<String>,
     pub stats: Stats,
     pub in_tokens: usize,

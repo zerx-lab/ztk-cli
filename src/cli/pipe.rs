@@ -110,7 +110,9 @@ fn answer(host: &str) -> anyhow::Result<()> {
     io::stdin().lock().read_to_end(&mut input).context("reading standard input")?;
     let input = String::from_utf8_lossy(&input);
     let answer = match host {
+        "claude" => hosts::claude::hook(&input)?,
         "codebuddy" => hosts::codebuddy::hook(&input)?,
+        "opencode" => hosts::opencode::hook(&input)?,
         _ => bail!("this host has no hook command"),
     };
     if let Some(mut answer) = answer {

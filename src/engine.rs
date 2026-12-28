@@ -15,11 +15,12 @@ use crate::archive::Archive;
 use crate::config::{Config, DenyRules};
 use crate::scorer::{Edge17, ScoreFree};
 use crate::shape::context::{build_call_context, call_command, call_summary};
+use crate::shape::one_run::LineRun;
 use crate::shape::selector::split_path_and_sel;
 use crate::shape::state::{Seen, SeenContext, ShapeState, age_hidden, line_hash, note_call, note_shown, sync_seen};
 use crate::shape::tokens::count_tokens;
 use crate::shape::trace::{VIEW_LINES, encode_heat, kept_ranges};
-use crate::shape::{shape_block, shapes_itself};
+use crate::shape::{asks_again, shape_block, shapes_itself};
 use crate::store::{CallRecord, Session, Store, Trace};
 use crate::text::len16;
 use crate::types::{Message, Plain, ReadWindow, Scorer, ShapeInput, ShapedLines, Sink};
@@ -53,6 +54,11 @@ pub struct Engine {
     pub messages: Vec<Message>,
     /// The state differs from the stored one.
     changed: Cell<bool>,
+}
+
+struct Cut {
+    text: String,
+    run: Option<LineRun>,
 }
 
 /// At most one lands.
@@ -97,7 +103,17 @@ impl Engine {
     /// The text the model gets instead, or `None` to leave the result alone. Records the call unless its tool or
     /// subject is excluded by the config. An error while shaping is recorded and leaves the result alone; only a broken
     /// store is returned as an error.
-    pub fn shape(&mut self, mut event: ToolEvent) -> anyhow::Result<Option<String>> {
+    pub fn shape(&mut self, event: ToolEvent) -> anyhow::Result<Option<String>> {
+        Ok(self.cut(event, false)?.map(|cut| cut.text))
+    }
+
+    /// [`Engine::shape`] for a read by a host that numbers the lines it shows by itself. A range the agent asked for
+    /// stays whole, and so does a file it reads again after a cut.
+    pub fn shape_to_run(&mut self, event: ToolEvent) -> anyhow::Result<Option<LineRun>> {
+        Ok(self.cut(event, true)?.and_then(|cut| cut.run))
+    }
+
+    fn cut(&mut self, mut event: ToolEvent, one_run: bool) -> anyhow::Result<Option<Cut>> {
         if !self.config.shapes_tool(&event.tool) || self.denied(&event) {
             return Ok(None);
         }
@@ -143,9 +159,11 @@ impl Engine {
         // As omp decides it: another tool's command is its arguments, which may name an original in passing.
         let command = input.command.as_ref().filter(|_| shapes_itself(&input.tool));
         let target = command.or(input.path.as_ref());
-        if target.is_some_and(|target| Archive::is_page_back_in(&self.store.home, target, &event.cwd)) {
+        let page_back = target.is_some_and(|target| Archive::is_page_back_in(&self.store.home, target, &event.cwd));
+        let is_wanted_whole = |read: &ReadWindow| one_run && (read.selected || asks_again(&read.shown, &self.state));
+        if page_back || input.read.as_ref().is_some_and(is_wanted_whole) {
             note_shown(&mut self.state, plain_text, call_id);
-            record.page_back = true;
+            record.page_back = page_back;
             record.steps = vec!["none".to_owned()];
             record.in_tokens = count_tokens(&input.text);
             record.plain_tokens = plain.as_ref().map_or(record.in_tokens, |plain| plain.tokens);
@@ -153,7 +171,7 @@ impl Engine {
             record.out_tokens = record.plain_tokens;
             record.stats.insert("charsIn".to_owned(), record.in_chars as i64);
             record.stats.insert("charsOut".to_owned(), record.in_chars as i64);
-            record.stats.insert("pageBacks".to_owned(), 1);
+            record.stats.insert(if page_back { "pageBacks" } else { "wholeReads" }.to_owned(), 1);
             record.ctx = ctx;
             record.ms = started.elapsed().as_millis() as u64;
             self.store.add_call(&record)?;
@@ -167,8 +185,12 @@ impl Engine {
             None => &ScoreFree,
         };
         let shaped = shape_block(&input, &ctx, scorer, &self.state, &cuts, &archive, coins.holdout, plain.as_ref());
+        let mut run = None;
         let outcome = match shaped {
-            Ok(block) => {
+            Ok(mut block) => {
+                if one_run {
+                    (block, run) = block.into_one_run(&input);
+                }
                 let hid: Vec<u32> =
                     if block.applied { block.hid.iter().map(|line| line_hash(line)).collect() } else { Vec::new() };
                 let outcome = block.settle(&mut self.state, &cuts);
@@ -220,7 +242,7 @@ impl Engine {
         record.ctx = ctx;
         record.ms = started.elapsed().as_millis() as u64;
         self.store.add_call(&record)?;
-        Ok((cut && !record.holdout).then_some(outcome.text))
+        Ok((cut && !record.holdout).then_some(Cut { text: outcome.text, run }))
     }
 
     /// Stores the shaping state for the next process, unless no call or context change touched it.
@@ -686,6 +708,31 @@ mod tests {
         let records = calls(&engine);
         assert_eq!(records.iter().map(|record| record.page_back).collect::<Vec<_>>(), [true, true, false]);
         assert!(records[..2].iter().all(|record| record.saved_tokens == 0 && record.in_tokens > 0));
+    }
+
+    #[test]
+    fn a_read_in_one_run_is_whole_for_a_range_and_when_asked_again() {
+        let (home, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let read = |call: &str, selected: bool| {
+            let text = log(900);
+            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+            let shown: Vec<String> = lines.iter().enumerate().map(|(i, line)| format!("{}:{line}", i + 1)).collect();
+            let text = shown.join("\n");
+            let read = ReadWindow { path: "/work/build.log".into(), lines, shown, first_line: 1, selected };
+            ToolEvent { read: Some(read), ..event(call, "read", json!({ "path": "/work/build.log" }), &text) }
+        };
+        let whole_reads = |engine: &Engine| calls(engine)[0].stats.get("wholeReads").copied();
+
+        let mut engine = open(home.path(), config());
+        assert_eq!(engine.shape_to_run(read("c1", true)).unwrap(), None);
+        assert_eq!(whole_reads(&engine), Some(1));
+
+        let mut engine = open(other.path(), config());
+        // Another way to hide most of the file.
+        assert!(engine.shape(read("c2", false)).unwrap().is_some());
+        assert_eq!(whole_reads(&engine), None);
+        assert_eq!(engine.shape_to_run(read("c3", false)).unwrap(), None);
+        assert_eq!(whole_reads(&engine), Some(1));
     }
 
     #[test]

@@ -1,20 +1,16 @@
 //! The model's context at one tool call, read from the CLI's transcript: one JSON record per line, each naming the one
 //! before it. Results are stored as the model got them, so our own cuts are in there too.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::result::{arguments, comparable, tool_name};
+use super::result::comparable;
+use crate::hosts::hook::{Input, read_tail, texts, tool_call};
 use crate::types::{Block, Content, Message};
-
-const FIRST_TAIL: u64 = 1024 * 1024;
-const MAX_TAIL: u64 = 32 * 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,33 +34,21 @@ struct Record {
     output: Value,
 }
 
-/// The messages up to and including the call, oldest first. `None` when the transcript does not hold the whole chain
-/// from the call back to the start of the context within its last [`MAX_TAIL`] bytes.
+/// The path given to a subagent's hook names no file; its transcript is in a folder of the main session.
+pub(super) fn path(input: &Input) -> Option<PathBuf> {
+    match &input.agent_id {
+        Some(agent) => Some(input.session_folder()?.join("subagents").join(format!("{agent}.jsonl"))),
+        None => input.transcript_path.clone(),
+    }
+}
+
+/// The messages up to and including the call, oldest first. `None` when the end of the transcript does not hold the
+/// whole chain from the call back to the start of the context.
 pub(super) fn messages(path: &Path, call_id: &str) -> Option<Vec<Message>> {
     if call_id.is_empty() {
         return None;
     }
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    let mut size = FIRST_TAIL;
-    loop {
-        let start = len.saturating_sub(size);
-        let mut bytes = Vec::new();
-        file.seek(SeekFrom::Start(start)).ok()?;
-        file.by_ref().take(len - start).read_to_end(&mut bytes).ok()?;
-        let whole_lines = match start {
-            0 => 0,
-            _ => bytes.iter().position(|&byte| byte == b'\n').map_or(bytes.len(), |at| at + 1),
-        };
-        let tail = String::from_utf8_lossy(&bytes[whole_lines..]);
-        if let Some(messages) = walk(&tail, call_id) {
-            return Some(messages);
-        }
-        if start == 0 || size >= MAX_TAIL {
-            return None;
-        }
-        size = (size * 4).min(MAX_TAIL);
-    }
+    read_tail(path, |tail| walk(tail, call_id))
 }
 
 /// Follows the parent links from the call. A parent is always written before its child, so one pass backwards is
@@ -126,12 +110,7 @@ fn message(record: Record) -> Option<Message> {
         "function_call" => {
             let host_tool = record.name.unwrap_or_default();
             let input: Value = record.arguments.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
-            let call = Block::ToolCall {
-                id: record.call_id.unwrap_or_default(),
-                name: tool_name(&host_tool).unwrap_or(&host_tool).to_owned(),
-                arguments: arguments(&host_tool, &input),
-            };
-            ("assistant", vec![call], None)
+            ("assistant", vec![tool_call(record.call_id.unwrap_or_default(), &host_tool, &input)], None)
         }
         "function_call_result" => {
             let host_tool = record.name.unwrap_or_default();
@@ -154,16 +133,6 @@ fn message(record: Record) -> Option<Message> {
 static INJECTED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)<system-reminder\b[^>]*>.*?</system-reminder>").expect("a fixed pattern compiles")
 });
-
-/// The texts of a string, a `{type, text}` block or a list of blocks.
-fn texts(content: &Value) -> Vec<&str> {
-    match content {
-        Value::String(text) => vec![text],
-        Value::Array(blocks) => blocks.iter().filter_map(|block| block.get("text")?.as_str()).collect(),
-        Value::Object(block) => block.get("text").and_then(Value::as_str).into_iter().collect(),
-        _ => Vec::new(),
-    }
-}
 
 #[cfg(test)]
 mod tests {

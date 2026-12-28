@@ -8,6 +8,7 @@ use rusqlite::Statement;
 
 use super::app::{Day, Reply, Request, Row, Summary};
 use super::detail::{Detail, Source};
+use crate::cloud;
 use crate::store::{CallRecord, Filter, Store};
 
 const POLL: Duration = Duration::from_millis(250);
@@ -53,16 +54,17 @@ pub fn serve(store: Store, requests: Receiver<Request>, replies: Sender<Reply>) 
 
 /// The newest waiting request of each kind; the older ones ask for something no longer shown.
 fn latest(first: Request, waiting: &Receiver<Request>) -> impl Iterator<Item = Request> {
-    let (mut open, mut calls, mut stats) = (None, None, None);
+    let (mut open, mut calls, mut stats, mut login) = (None, None, None, None);
     for request in std::iter::once(first).chain(waiting.try_iter()) {
         let slot = match request {
             Request::Open(_) => &mut open,
             Request::Calls { .. } => &mut calls,
             Request::Stats { .. } => &mut stats,
+            Request::Login { .. } => &mut login,
         };
         *slot = Some(request);
     }
-    [open, calls, stats].into_iter().flatten()
+    [open, calls, stats, login].into_iter().flatten()
 }
 
 fn answer(store: &Store, hosts: &mut Hosts, request: Request) -> anyhow::Result<Reply> {
@@ -100,6 +102,13 @@ fn answer(store: &Store, hosts: &mut Hosts, request: Request) -> anyhow::Result<
                 host,
                 days,
             }))
+        }
+        Request::Login { url, email, password } => {
+            let result = cloud::login(&url, &email, &password, &cloud::key_name())
+                .and_then(|logged| logged.save())
+                .map(|config| config.url)
+                .map_err(|error| format!("{error:#}"));
+            Reply::Login(result)
         }
     })
 }

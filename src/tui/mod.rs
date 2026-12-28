@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
+use crate::cloud;
+use crate::config::{Api, Config};
 use crate::store::Store;
 
 /// Longest wait for a key before the store's replies are looked at.
@@ -38,6 +40,16 @@ pub fn run(store: Store) -> anyhow::Result<()> {
         anyhow::bail!(zh::NOT_A_TERMINAL);
     }
     let mut app = app::App::new(theme::Theme::detect());
+    let config = Config::load().unwrap_or_default();
+    let cloud_url = match config.api {
+        Api::QwldCloud if !config.url.trim().is_empty() => config.url.clone(),
+        _ => std::env::var("ZTK_CLOUD_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or_else(|| cloud::DEFAULT_URL.to_owned()),
+    };
+    let needs_login = config.url.trim().is_empty() || (config.api == Api::QwldCloud && config.token.trim().is_empty());
+    app.configure_cloud(cloud_url, needs_login);
     let restore = Restore;
     let mut terminal = ratatui::try_init()?;
 

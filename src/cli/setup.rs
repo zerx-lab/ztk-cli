@@ -8,12 +8,13 @@ use anyhow::{Context, bail, ensure};
 
 use super::out::{Mark, Out, Style, counted, grouped};
 use super::pipe::log_path;
-use crate::config::{self, Config};
+use crate::config::{self, Api, Config};
 use crate::hosts::{self, Hook, Host};
 use crate::scorer::{Edge17, address_error};
 use crate::store::{Filter, Store};
 
 const SET_SERVICE: &str = "ztk config --url URL --token-stdin";
+const SIGN_IN: &str = "ztk login --url URL";
 
 pub fn config(url: Option<String>, token_stdin: bool, out: &mut Out) -> anyhow::Result<()> {
     if url.is_some() || token_stdin {
@@ -21,6 +22,8 @@ pub fn config(url: Option<String>, token_stdin: bool, out: &mut Out) -> anyhow::
         let mut config = Config::stored()?;
         if let Some(url) = url {
             config.url = service_address(&url)?;
+            // A hand-set address speaks the direct edge17 API; `ztk login` selects 蔷薇云.
+            config.api = Api::Edge17;
         }
         if token_stdin {
             config.token = read_token()?;
@@ -40,6 +43,13 @@ fn settings(config: &Config, out: &mut Out) -> anyhow::Result<()> {
     let token = if config.token.is_empty() { "not set" } else { "set" };
     let rows = [
         ("file", format!("{}{absent}", path.display())),
+        (
+            "api",
+            match config.api {
+                Api::Edge17 => "edge17".to_owned(),
+                Api::QwldCloud => "qwld-cloud (蔷薇云)".to_owned(),
+            },
+        ),
         ("url", format!("{url}{}", from("ZTK_URL"))),
         ("token", format!("{token}{}", from("ZTK_TOKEN"))),
         ("timeout_ms", config.timeout_ms.to_string()),
@@ -56,7 +66,11 @@ fn settings(config: &Config, out: &mut Out) -> anyhow::Result<()> {
         writeln!(out, "{}  {value}", out.paint(Style::Dim, &format!("{name:<10}")))?;
     }
     if config.url.is_empty() {
-        writeln!(out, "\n{}", out.commands(&format!("Set the service with `{SET_SERVICE}`.")))?;
+        writeln!(
+            out,
+            "\n{}",
+            out.commands(&format!("Sign in with `{SIGN_IN}`, or set the service with `{SET_SERVICE}`."))
+        )?;
     }
     Ok(())
 }
@@ -127,7 +141,7 @@ pub fn install(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
         writeln!(out, "\nRestart the host to use it.")?;
         if Config::load()?.url.is_empty() {
             writeln!(out, "No service address is set: lines are cut without ranking.")?;
-            writeln!(out, "{}", out.commands(&format!("Set it with `{SET_SERVICE}`.")))?;
+            writeln!(out, "{}", out.commands(&format!("Sign in with `{SIGN_IN}`, or set it with `{SET_SERVICE}`.")))?;
         }
     }
     Ok(installed == picked.len())
@@ -283,7 +297,7 @@ pub fn doctor(out: &mut Out) -> anyhow::Result<bool> {
 }
 
 fn service(config: &Config, doctor: &mut Doctor) -> io::Result<()> {
-    let fix = format!("Set it with `{SET_SERVICE}`.");
+    let fix = format!("Sign in with `{SIGN_IN}`, or set it with `{SET_SERVICE}`.");
     match service_address(&config.url) {
         Ok(url) if url.is_empty() => {
             return doctor.say(Mark::Note, "service", "no address set, lines are cut without ranking", Some(&fix));
@@ -297,7 +311,8 @@ fn service(config: &Config, doctor: &mut Doctor) -> io::Result<()> {
             doctor.say(Mark::Ok, "service", &format!("{} answered in {} ms", config.url, time.as_millis()), None)
         }
         Err(error) => {
-            let fix = format!("Start the service, or correct its address or token with `{SET_SERVICE}`.");
+            let fix =
+                format!("Start the service, or correct its address or token with `{SET_SERVICE}` or `{SIGN_IN}`.");
             doctor.say(Mark::Fail, "service", &format!("{}: {error:#}", config.url), Some(&fix))
         }
     }

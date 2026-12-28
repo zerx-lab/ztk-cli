@@ -3,7 +3,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{App, Day, Open, PAGE, Reply, Request, Row, Summary, View};
+use super::app::{App, Day, LoginField, Open, PAGE, Reply, Request, Row, Summary, View};
 use super::detail::{Detail, Doc, Source};
 use super::theme::{DARK, PLAIN};
 use crate::store::{CallRecord, Filter, Totals, Trace};
@@ -342,6 +342,82 @@ fn empty_store_shows_how_to_install() {
     assert!(has(&screen(&mut app, 60, 15), "ztk install"));
     press(&mut app, &[KeyCode::Enter, KeyCode::Tab, KeyCode::Down, KeyCode::Tab, KeyCode::Tab, KeyCode::Char('G')]);
     assert!(has(&screen(&mut app, 60, 15), "ztk install"));
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, c);
+    }
+}
+
+#[test]
+fn signing_in_collects_the_fields_and_sends_one_request() {
+    let mut app = App::new(&PLAIN);
+    app.configure_cloud("https://cloud.example".into(), true);
+    assert!(app.login.open && app.login.field == LoginField::Email);
+    let shown = screen(&mut app, 70, 20);
+    assert!(has(&shown, "登录蔷薇云") && has(&shown, "服务地址") && has(&shown, "邮箱"));
+
+    type_text(&mut app, "ada@example.com");
+    press(&mut app, &[KeyCode::Tab]);
+    type_text(&mut app, "swordfish");
+    let shown = screen(&mut app, 70, 20);
+    assert!(has(&shown, "•••••••••") && !shown.iter().any(|line| line.contains("swordfish")));
+
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.login.busy);
+    let expected = Request::Login {
+        url: "https://cloud.example".into(),
+        email: "ada@example.com".into(),
+        password: "swordfish".into(),
+    };
+    assert_eq!(app.requests.last(), Some(&expected));
+
+    type_text(&mut app, "x");
+    assert_eq!(app.login.password, "swordfish");
+}
+
+#[test]
+fn a_failed_sign_in_stays_open_and_a_success_closes_it() {
+    let mut app = App::new(&PLAIN);
+    app.apply(listing(1));
+    app.configure_cloud("https://cloud.example".into(), false);
+    key(&mut app, 'l');
+    assert!(app.login.open && app.login.field == LoginField::Email);
+    type_text(&mut app, "ada@example.com");
+    press(&mut app, &[KeyCode::Tab]);
+    type_text(&mut app, "bad");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.requests.last().map(|request| matches!(request, Request::Login { .. })), Some(true));
+
+    app.apply(Reply::Login(Err("邮箱或密码不正确".into())));
+    assert!(app.login.open && !app.login.busy);
+    assert!(has(&screen(&mut app, 70, 20), "邮箱或密码不正确"));
+
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.login.open && app.login.password.is_empty());
+    key(&mut app, 'l');
+    assert!(app.login.open && app.login.email == "ada@example.com");
+
+    app.apply(Reply::Login(Ok("https://cloud.example".into())));
+    assert!(!app.login.open && app.login.password.is_empty());
+    assert!(has(&screen(&mut app, 70, 20), "已登录蔷薇云"));
+}
+
+#[test]
+fn login_rejects_a_public_plain_http_address_before_sending_anything() {
+    let mut app = App::new(&PLAIN);
+    app.configure_cloud("http://cloud.example".into(), true);
+    assert_eq!(app.login.field, LoginField::Email);
+    type_text(&mut app, "ada@example.com");
+    press(&mut app, &[KeyCode::Tab]);
+    type_text(&mut app, "swordfish");
+    let before = app.requests.len();
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.requests.len(), before);
+    assert!(!app.login.busy);
+    let error = app.login.error.as_deref().unwrap_or("");
+    assert!(error.contains("refusing plain http"), "{error}");
 }
 
 #[test]
