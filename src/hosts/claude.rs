@@ -10,7 +10,7 @@ use std::env;
 use std::path::PathBuf;
 
 use super::hook::{self, Cli};
-use super::settings::Settings;
+use super::settings::{Format, Settings};
 use super::{Hook, Host, found};
 use crate::config::{self, Config};
 
@@ -24,6 +24,7 @@ const CLI: Cli = Cli {
 };
 
 const SETTINGS: Settings = Settings {
+    format: Format::Settings,
     arguments: " hook claude",
     events: &[
         ("PostToolUse", Some("Bash|Read|Agent|Task|WebFetch|mcp__.*")),

@@ -37,7 +37,7 @@ pub const GUIDE_TEXT: &str = "安装钩子后，工具调用会自动出现在�
 pub const GUIDE: [Hint; 5] = [
     ("ztk login", "登录蔷薇云，自动配置服务"),
     ("ztk install", "给找到的所有宿主安装"),
-    ("ztk install pi", "只装一个：pi、omp、claude、opencode、codebuddy"),
+    ("ztk install pi", "只装一个：pi、omp、claude、opencode、codebuddy、trae"),
     ("ztk config --url 地址", "设置评分服务"),
     ("ztk doctor", "检查服务、存储和钩子"),
 ];

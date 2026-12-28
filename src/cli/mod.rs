@@ -52,7 +52,7 @@ pub enum Command {
         #[arg(long)]
         token_stdin: bool,
     },
-    /// Add the hook to pi, omp, claude, opencode or codebuddy (default: every host found)
+    /// Add the hook to pi, omp, claude, opencode, codebuddy or trae (default: every host found)
     Install { hosts: Vec<String> },
     /// Remove the hook
     Uninstall { hosts: Vec<String> },
@@ -85,6 +85,9 @@ pub enum Command {
     /// Hook entry point, run by the host
     #[command(hide = true)]
     Hook { host: String },
+    /// Entry point for the output of a command that a hook rewrote
+    #[command(hide = true)]
+    Pipe { host: String, call: String },
     /// Long-lived entry point, run by the pi and omp extension
     #[command(hide = true)]
     Serve,
@@ -108,6 +111,7 @@ pub fn main() -> ExitCode {
             pipe::hook(&host);
             return ExitCode::SUCCESS;
         }
+        Some(Command::Pipe { host, call }) => pipe::pipe(&host, &call),
         Some(Command::Serve) => pipe::serve(),
         Some(Command::Tui) => tui(),
         None if io::stdout().is_terminal() => tui(),
@@ -146,7 +150,9 @@ fn run(command: Command, out: &mut Out) -> anyhow::Result<bool> {
         Command::Stats { days, json } => report::stats(days, json, out)?,
         Command::Shape { command, intent } => pipe::shape(&command, &intent, out)?,
         Command::Prune { days } => report::prune(days, out)?,
-        Command::Tui | Command::Hook { .. } | Command::Serve => unreachable!("handled in main"),
+        Command::Tui | Command::Hook { .. } | Command::Pipe { .. } | Command::Serve => {
+            unreachable!("handled in main")
+        }
     }
     Ok(true)
 }

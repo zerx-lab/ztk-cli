@@ -1,5 +1,6 @@
 //! Host adapters. pi and omp load `assets/ztk.ts`, which talks to `ztk serve`; Claude Code and WorkBuddy CLI run
-//! `ztk hook` themselves, and opencode does through `assets/opencode.ts`.
+//! `ztk hook` themselves, and opencode does through `assets/opencode.ts`. Trae's hooks send the output of terminal
+//! commands through `ztk pipe`.
 
 use std::env;
 use std::ffi::OsStr;
@@ -13,6 +14,7 @@ pub mod pi;
 mod script;
 pub mod serve;
 mod settings;
+pub mod trae;
 
 /// Tells the model what the markers of a cut mean; hosts add it to the system prompt.
 pub const RULE: &str = include_str!("../../assets/rule.md");
@@ -28,7 +30,7 @@ pub enum Hook {
 
 /// One installed or installable host.
 pub trait Host {
-    /// `pi`, `omp`, `claude`, `opencode` or `codebuddy`.
+    /// `pi`, `omp`, `claude`, `opencode`, `codebuddy` or `trae`.
     fn name(&self) -> &'static str;
     /// Whether the host is on this machine.
     fn found(&self) -> bool;
@@ -37,6 +39,10 @@ pub trait Host {
     fn install(&self) -> anyhow::Result<std::path::PathBuf>;
     /// Returns the changed file, `None` when it had no hook of ours.
     fn uninstall(&self) -> anyhow::Result<Option<std::path::PathBuf>>;
+    /// What the user still has to do after an install.
+    fn note(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 pub fn all() -> Vec<Box<dyn Host>> {
@@ -46,6 +52,7 @@ pub fn all() -> Vec<Box<dyn Host>> {
         Box::new(claude::Claude),
         Box::new(opencode::OpenCode),
         Box::new(codebuddy::CodeBuddy),
+        Box::new(trae::Trae),
     ]
 }
 

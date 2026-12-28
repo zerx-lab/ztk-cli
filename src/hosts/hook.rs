@@ -1,4 +1,4 @@
-//! What the command hooks of Claude Code and of WorkBuddy CLI, which copies them, have in common.
+//! What the command hooks of Claude Code and of WorkBuddy CLI, which copies them, have in common. Trae uses parts of it.
 
 use std::borrow::Cow;
 use std::env;
@@ -10,7 +10,7 @@ use anyhow::Context;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::RULE;
+pub(super) use super::RULE;
 use crate::archive::Archive;
 use crate::config::Config;
 use crate::engine::{Engine, ToolEvent};
@@ -53,6 +53,8 @@ pub(super) struct Input {
     pub agent_id: Option<String>,
     /// Of SessionStart: `startup`, `resume`, `clear` or `compact`.
     source: Option<String>,
+    /// Of UserPromptSubmit.
+    pub prompt: Option<String>,
     #[serde(default)]
     pub tool_name: String,
     #[serde(default)]
@@ -70,12 +72,12 @@ impl Input {
     }
 
     /// SessionStart names no folder, but every hook runs in it.
-    fn cwd(&self) -> PathBuf {
+    pub fn cwd(&self) -> PathBuf {
         self.cwd.clone().or_else(|| env::current_dir().ok()).unwrap_or_default()
     }
 
     /// A subagent has a context of its own, so it is a session of its own.
-    fn session(&self) -> String {
+    pub fn session(&self) -> String {
         match &self.agent_id {
             Some(agent) => format!("{}/{agent}", self.session_id),
             None => self.session_id.clone(),
@@ -264,10 +266,13 @@ pub(super) fn answer(cli: &Cli, home: &Path, config: Config, input: &str) -> any
         }
         _ => None,
     };
-    Ok(fields.map(|mut fields| {
-        fields.insert("hookEventName".to_owned(), input.hook_event_name.into());
-        json!({ "hookSpecificOutput": fields }).to_string()
-    }))
+    Ok(fields.map(|fields| output(&input.hook_event_name, fields)))
+}
+
+/// The JSON that answers `event` with `fields`.
+pub(super) fn output(event: &str, mut fields: Map<String, Value>) -> String {
+    fields.insert("hookEventName".to_owned(), event.into());
+    json!({ "hookSpecificOutput": fields }).to_string()
 }
 
 fn rule() -> Map<String, Value> {
@@ -283,7 +288,7 @@ fn reset(cli: &Cli, home: &Path, input: &Input) -> anyhow::Result<()> {
 }
 
 /// The CLIs' descriptions name the action ("Run the tests"), not what the agent looks for; the user's last request does.
-fn purpose(description: &str, messages: &[Message]) -> String {
+pub(super) fn purpose(description: &str, messages: &[Message]) -> String {
     let requests = messages.iter().rev().filter(|message| message.role == "user" && !message.synthetic);
     let request = requests.map(|message| message_texts(message).join("\n")).find(|text| !text.trim().is_empty());
     let part = |text: &str| text.trim().chars().take(PURPOSE_PART_CHARS).collect::<String>();

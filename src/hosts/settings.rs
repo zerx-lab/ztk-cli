@@ -1,5 +1,5 @@
 //! Our entries in the `settings.json` of Claude Code or WorkBuddy CLI: the hooks, and leave to read the archived
-//! originals.
+//! originals. Trae's `hooks.json` has the same hooks and nothing else.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -14,11 +14,17 @@ use crate::platform::{Private, posix, slashes};
 
 /// Far above the lock wait and the ranking timeout. On a timeout the CLI keeps the original result.
 const TIMEOUT_S: u64 = 30;
-/// The settings file as it was before the install, byte for byte; empty when there was none.
-const BACKUP: &str = "settings.json.before-ztk";
+
+pub(super) enum Format {
+    /// `settings.json`, with permission rules beside the hooks.
+    Settings,
+    /// `hooks.json`, with a version.
+    Hooks,
+}
 
 /// The hooks of one CLI.
 pub(super) struct Settings {
+    pub format: Format,
     /// Ends every command of ours, whatever the binary is called.
     pub arguments: &'static str,
     /// Events we answer, with their matcher.
@@ -26,8 +32,20 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    fn file(&self) -> &'static str {
+        match self.format {
+            Format::Settings => "settings.json",
+            Format::Hooks => "hooks.json",
+        }
+    }
+
+    /// The settings file as it was before the install, byte for byte; empty when there was none.
+    fn backup(&self, folder: &Path) -> PathBuf {
+        folder.join(format!("{}.before-ztk", self.file()))
+    }
+
     pub fn status(&self, folder: &Path, home: &Path, binary: &Path) -> anyhow::Result<Hook> {
-        let path = folder.join("settings.json");
+        let path = folder.join(self.file());
         let Some(settings) = load(&path)? else {
             return Ok(Hook::Missing);
         };
@@ -40,14 +58,14 @@ impl Settings {
     }
 
     pub fn install(&self, folder: &Path, home: &Path, binary: &Path) -> anyhow::Result<PathBuf> {
-        let path = folder.join("settings.json");
+        let path = folder.join(self.file());
         let old = load(&path)?;
         let mut new = old.clone().unwrap_or_else(|| json!({}));
         self.add(&mut new, home, binary).with_context(|| format!("cannot change {}", path.display()))?;
         if old.as_ref() != Some(&new) {
             if old.as_ref().and_then(|old| self.installed_binary(old)).is_none() {
                 let original = if old.is_some() { fs::read(&path)? } else { Vec::new() };
-                write(&folder.join(BACKUP), &original)?;
+                write(&self.backup(folder), &original)?;
             }
             save(&path, &new)?;
         }
@@ -55,7 +73,7 @@ impl Settings {
     }
 
     pub fn uninstall(&self, folder: &Path, home: &Path) -> anyhow::Result<Option<PathBuf>> {
-        let path = folder.join("settings.json");
+        let path = folder.join(self.file());
         let Some(old) = load(&path)? else {
             return Ok(None);
         };
@@ -64,7 +82,7 @@ impl Settings {
         if new == old {
             return Ok(None);
         }
-        let backup = folder.join(BACKUP);
+        let backup = self.backup(folder);
         match self.original(&backup, &old, home) {
             Some(bytes) if bytes.is_empty() => {
                 fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
@@ -96,8 +114,10 @@ impl Settings {
 
     fn add(&self, settings: &mut Value, home: &Path, binary: &Path) -> anyhow::Result<()> {
         let binary = utf8(binary)?;
-        let rule = Value::String(read_rule(home)?);
         let root = settings.as_object_mut().context("it does not hold an object")?;
+        if let Format::Hooks = self.format {
+            root.entry("version").or_insert_with(|| json!(1));
+        }
 
         let hooks = root.entry("hooks").or_insert_with(|| json!({}));
         let hooks = hooks.as_object_mut().context("`hooks` is not an object")?;
@@ -111,6 +131,10 @@ impl Settings {
             }
         }
 
+        if let Format::Hooks = self.format {
+            return Ok(());
+        }
+        let rule = Value::String(read_rule(home)?);
         let permissions = root.entry("permissions").or_insert_with(|| json!({}));
         let permissions = permissions.as_object_mut().context("`permissions` is not an object")?;
         let allow = permissions.entry("allow").or_insert_with(|| json!([]));
@@ -196,7 +220,7 @@ fn read_rule(home: &Path) -> anyhow::Result<String> {
 }
 
 /// For sh, bash, zsh and fish: the CLI runs hooks in the user's shell.
-fn quote(path: &str) -> String {
+pub(super) fn quote(path: &str) -> String {
     if cfg!(windows) { quote_windows(&slashes(path)) } else { format!("'{}'", path.replace('\'', r"'\''")) }
 }
 
@@ -212,7 +236,7 @@ fn utf8(path: &Path) -> anyhow::Result<&str> {
 }
 
 /// `None` without a file.
-fn load(path: &Path) -> anyhow::Result<Option<Value>> {
+pub(super) fn load(path: &Path) -> anyhow::Result<Option<Value>> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -221,7 +245,7 @@ fn load(path: &Path) -> anyhow::Result<Option<Value>> {
     serde_json::from_slice(&bytes).map(Some).with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
-fn save(path: &Path, settings: &Value) -> anyhow::Result<()> {
+pub(super) fn save(path: &Path, settings: &Value) -> anyhow::Result<()> {
     let mut text = serde_json::to_string_pretty(settings)?;
     text.push('\n');
     write(path, text.as_bytes())
@@ -263,6 +287,7 @@ mod tests {
     const OLD: &str = "/opt/it's here/ztk";
     const NEW: &str = "/usr/bin/ztk";
     const HOOKS: Settings = Settings {
+        format: Format::Settings,
         arguments: " hook codebuddy",
         events: &[("PostToolUse", Some("Bash|Read")), ("SessionStart", None)],
     };

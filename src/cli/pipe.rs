@@ -1,4 +1,4 @@
-//! Commands that sit between other programs: `shape`, `hook` and `serve`.
+//! Commands that sit between other programs: `shape`, `hook`, `pipe` and `serve`.
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
@@ -113,6 +113,7 @@ fn answer(host: &str) -> anyhow::Result<()> {
         "claude" => hosts::claude::hook(&input)?,
         "codebuddy" => hosts::codebuddy::hook(&input)?,
         "opencode" => hosts::opencode::hook(&input)?,
+        "trae" => hosts::trae::hook(&input)?,
         _ => bail!("this host has no hook command"),
     };
     if let Some(mut answer) = answer {
@@ -121,6 +122,13 @@ fn answer(host: &str) -> anyhow::Result<()> {
         stdout.write_all(answer.as_bytes()).and_then(|()| stdout.flush()).context("writing the answer")?;
     }
     Ok(())
+}
+
+pub fn pipe(host: &str, call: &str) -> anyhow::Result<()> {
+    panics_to_log("pipe");
+    ensure!(host == "trae", "this host has no pipe command");
+    let report = |error: &anyhow::Error| log_error("pipe", &format!("{host}: {error:#}"));
+    hosts::trae::pipe(call, io::stdin(), io::stdout().lock(), report).context("writing the output")
 }
 
 fn panics_to_log(command: &'static str) {

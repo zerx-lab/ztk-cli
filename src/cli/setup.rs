@@ -132,6 +132,9 @@ pub fn install(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
             Ok(path) => {
                 installed += 1;
                 out.result(Mark::Ok, host.name(), &format!("hook installed in {}", path.display()))?;
+                if let Some(note) = host.note() {
+                    out.advice(note)?;
+                }
             }
             Err(error) => out.result(Mark::Fail, host.name(), &format!("{error:#}"))?,
         }
@@ -259,7 +262,7 @@ pub fn doctor(out: &mut Out) -> anyhow::Result<bool> {
         let status = host.status();
         let has_hook = matches!(status, Ok(Hook::Installed | Hook::Stale(_)));
         match status {
-            Ok(Hook::Installed) => doctor.say(Mark::Ok, name, "hook installed", None)?,
+            Ok(Hook::Installed) => doctor.say(Mark::Ok, name, "hook installed", host.note())?,
             Ok(Hook::Missing) => doctor.say(Mark::Note, name, "hook not installed", Some(&install))?,
             Ok(Hook::Stale(runs)) => {
                 doctor.say(Mark::Fail, name, &stale(&runs, this.as_deref()), Some(&install))?;

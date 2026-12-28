@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use serde_json::Map;
 
 use super::hook::{self, Cli, Cut};
-use super::settings::Settings;
+use super::settings::{Format, Settings};
 use super::{Hook, Host, found};
 use crate::config::{self, Config};
 
@@ -28,6 +28,7 @@ const CLI: Cli = Cli {
 /// The tools `hook::tool_name` knows.
 const TOOLS: &str = "Bash|Read|Grep|Glob|Edit|MultiEdit|Write|Agent|Task|WebFetch|WebSearch|mcp__.*";
 const SETTINGS: Settings = Settings {
+    format: Format::Settings,
     arguments: " hook codebuddy",
     events: &[
         ("PostToolUse", Some(TOOLS)),
