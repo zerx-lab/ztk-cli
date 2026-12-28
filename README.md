@@ -4,7 +4,7 @@
 
 **把编程 agent 的工具输出，裁到只剩需要的行**
 
-pi · omp · Claude Code · opencode 2 · WorkBuddy CLI
+pi · omp · Claude Code · opencode 2 · WorkBuddy CLI · Trae
 
 </div>
 
@@ -37,6 +37,8 @@ ztk doctor     # 检查
 ```
 
 重启 agent 后生效。
+
+**Trae**：还需要在 Trae 里打开 **设置 > Hooks > 已配置的 Hooks**。Trae 不允许替换工具结果，所以只裁剪终端命令的输出，这些命令会显示成 `{ … } 2>&1 | ztk pipe trae …`。支持国内版的 macOS 和 Linux，暂不支持 Windows。
 
 **升级**：重新运行安装命令，再运行一次 `ztk install`。
 
@@ -86,7 +88,7 @@ printf %s "$TOKEN" | ztk config --url https://你的服务地址 --token-stdin
 | `ztk` | 打开终端界面，查看实时调用和统计 |
 | `ztk stats` | 查看节省的 token |
 | `ztk show 12` | 查看第 12 次调用被隐藏的行 |
-| `ztk install claude` | 只接入指定的 agent：`pi`、`omp`、`claude`、`opencode`、`codebuddy` |
+| `ztk install claude` | 只接入指定的 agent：`pi`、`omp`、`claude`、`opencode`、`codebuddy`、`trae` |
 | `ztk config` | 查看当前配置和配置文件位置 |
 | `ztk prune` | 清理旧记录 |
 | `ztk uninstall` | 只从 agent 中移除，保留程序 |
