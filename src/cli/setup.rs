@@ -117,17 +117,16 @@ fn pick(names: &[String]) -> anyhow::Result<Vec<Box<dyn Host>>> {
     if let Some(name) = names.iter().find(|name| all.iter().all(|host| host.name() != name.as_str())) {
         bail!("unknown host \"{name}\"; valid hosts: {valid}");
     }
-    let picked: Vec<_> = all
+    Ok(all
         .into_iter()
         .filter(|host| if names.is_empty() { host.found() } else { names.iter().any(|name| name == host.name()) })
-        .collect();
-    ensure!(!picked.is_empty(), "no host found on this machine; looked for {valid}");
-    Ok(picked)
+        .collect())
 }
 
 pub fn install(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
     let mut installed = 0;
     let picked = pick(names)?;
+    ensure!(!picked.is_empty(), "no host found on this machine; `ztk install --help` lists those it works with");
     for host in &picked {
         match host.install() {
             Ok(path) => {
@@ -149,7 +148,11 @@ pub fn install(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
 
 pub fn uninstall(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
     let mut ok = true;
-    for host in pick(names)? {
+    let picked = pick(names)?;
+    if picked.is_empty() {
+        writeln!(out, "No host found on this machine, so there is no hook to remove.")?;
+    }
+    for host in picked {
         match host.uninstall() {
             Ok(Some(path)) => out.result(Mark::Ok, host.name(), &format!("hook removed from {}", path.display()))?,
             Ok(None) => out.result(Mark::Note, host.name(), "had no hook")?,
