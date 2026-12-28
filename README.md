@@ -14,23 +14,58 @@ pi · omp · Claude Code · opencode 2 · WorkBuddy CLI
 
 ## 快速开始
 
-需要 Rust 工具链，支持 macOS 和 Linux。
+**1. 安装**
+
+macOS / Linux：
 
 ```sh
-# 1. 安装
-cargo install --locked --git https://github.com/zerx-lab/ztk-cli
-
-# 2. 登录蔷薇云
-ztk login
-
-# 3. 接入本机已有的 agent
-ztk install
-
-# 4. 检查
-ztk doctor
+curl -fsSL https://github.com/zerx-lab/ztk-cli/releases/latest/download/install.sh | sh
 ```
 
-重启 agent 后生效。升级 ztk 后，再运行一次 `ztk install`。
+Windows（PowerShell）：
+
+```powershell
+irm https://github.com/zerx-lab/ztk-cli/releases/latest/download/install.ps1 | iex
+```
+
+**2. 登录并接入**
+
+```sh
+ztk login      # 登录蔷薇云
+ztk install    # 接入本机已有的 agent
+ztk doctor     # 检查
+```
+
+重启 agent 后生效。
+
+**升级**：重新运行安装命令，再运行一次 `ztk install`。
+
+<details>
+<summary>其他安装方式</summary>
+
+- 换安装目录：先设置环境变量 `ZTK_INSTALL_DIR`。默认是 `~/.local/bin`，Windows 是 `%LOCALAPPDATA%\Programs\ztk`。
+- 安装指定版本或使用镜像：先设置 `ZTK_RELEASE_URL`，例如 `https://github.com/zerx-lab/ztk-cli/releases/download/v0.1.0`。
+- 从源码安装：`cargo install --locked --git https://github.com/zerx-lab/ztk-cli`
+
+</details>
+
+## 卸载
+
+先从各 agent 中移除 ztk，再删除程序。
+
+macOS / Linux：
+
+```sh
+curl -fsSL https://github.com/zerx-lab/ztk-cli/releases/latest/download/uninstall.sh | sh
+```
+
+Windows（PowerShell）：
+
+```powershell
+irm https://github.com/zerx-lab/ztk-cli/releases/latest/download/uninstall.ps1 | iex
+```
+
+记录（`~/.ztk`）和配置（`~/.config/ztk`，含登录密钥）会保留，不需要时请手动删除。
 
 ## 登录
 
@@ -54,7 +89,7 @@ printf %s "$TOKEN" | ztk config --url https://你的服务地址 --token-stdin
 | `ztk install claude` | 只接入指定的 agent：`pi`、`omp`、`claude`、`opencode`、`codebuddy` |
 | `ztk config` | 查看当前配置和配置文件位置 |
 | `ztk prune` | 清理旧记录 |
-| `ztk uninstall` | 从 agent 中移除 |
+| `ztk uninstall` | 只从 agent 中移除，保留程序 |
 
 ## 隐私
 
