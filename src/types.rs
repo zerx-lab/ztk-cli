@@ -170,19 +170,6 @@ impl Reason {
     pub fn shows(self) -> bool {
         matches!(self, Reason::Score | Reason::Structure | Reason::Named | Reason::Context)
     }
-
-    pub fn code(self) -> char {
-        match self {
-            Reason::Score => 'a',
-            Reason::Structure => 's',
-            Reason::Named => 'n',
-            Reason::Context => 'c',
-            Reason::Budget => 'b',
-            Reason::Repeat => 'r',
-            Reason::Folded => 'f',
-            Reason::Unknown => '-',
-        }
-    }
 }
 
 /// How the last step that cut by rank ranked the lines.

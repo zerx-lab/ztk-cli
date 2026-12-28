@@ -159,10 +159,13 @@ fn main_reason(why: &[Reason]) -> Reason {
     at.map_or(Reason::Unknown, |at| zh::REASONS[at])
 }
 
+/// A labelled row above the text.
 #[derive(Debug)]
 pub struct Head {
     pub label: &'static str,
     pub text: String,
+    /// Drawn as a bar before the text.
+    pub share: Option<f64>,
     pub alert: bool,
 }
 
@@ -170,6 +173,11 @@ pub struct Head {
 pub struct Detail {
     pub id: i64,
     pub holdout: bool,
+    pub tool: String,
+    /// Host, time and steps.
+    pub origin: String,
+    /// What was special about the call.
+    pub tags: String,
     pub head: Vec<Head>,
     /// Line number of the original's first line.
     pub first: usize,
@@ -203,11 +211,25 @@ impl Detail {
             }
             folded.extend(at..lines);
         }
-        let head = head(&record, host, time, &runs, lines);
+        let head = head(&record, &runs, lines);
+        let origin = [host, time, &record.steps.join(", ")]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(|part| cells::one_line(part, HEAD_CHARS))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let tags: Vec<_> =
+            [(record.holdout, zh::HOLDOUT), (record.score_free, zh::SCORE_FREE), (record.page_back, zh::PAGE_BACK)]
+                .into_iter()
+                .filter_map(|(set, tag)| set.then_some(tag))
+                .collect();
         let trace = record.trace.unwrap_or_default();
         Detail {
             id: record.id,
             holdout: record.holdout,
+            tool: cells::one_line(&record.tool, HEAD_CHARS),
+            origin,
+            tags: tags.join(" · "),
             head,
             first: trace.start.max(1),
             original,
@@ -261,7 +283,18 @@ impl Detail {
 
     /// The hidden run that holds an original line.
     pub fn run_at(&self, line: usize) -> Option<&Run> {
-        self.runs.get(self.runs.partition_point(|run| run.end <= line)).filter(|run| run.start <= line)
+        self.run_number(line).map(|at| &self.runs[at])
+    }
+
+    pub fn run_number(&self, line: usize) -> Option<usize> {
+        let at = self.runs.partition_point(|run| run.end <= line);
+        self.runs.get(at).filter(|run| run.start <= line).map(|_| at)
+    }
+
+    /// Whether the model got any of the rows `from..to`, which are not empty.
+    pub fn keeps(&self, from: usize, to: usize) -> bool {
+        // Two hidden runs never touch, so rows that end past a run hold a kept line.
+        self.run_at(self.line_of(from)).is_none_or(|run| run.end <= self.line_of(to - 1))
     }
 
     /// 0 to 9, or `None` for a line that was not scored.
@@ -327,39 +360,32 @@ impl Detail {
     }
 }
 
-fn head(record: &CallRecord, host: &str, time: &str, runs: &[Run], lines: usize) -> Vec<Head> {
-    let row = |label, text| Head { label, text, alert: false };
+fn head(record: &CallRecord, runs: &[Run], lines: usize) -> Vec<Head> {
+    let row = |label, text| Head { label, text, share: None, alert: false };
     let line = |text: &str| cells::one_line(text, HEAD_CHARS);
 
-    let mut call =
-        format!("#{} {} · {} · {time} · {}", record.id, line(&record.tool), line(host), line(&record.steps.join(",")),);
-    for (set, tag) in
-        [(record.holdout, zh::HOLDOUT), (record.score_free, zh::SCORE_FREE), (record.page_back, zh::PAGE_BACK)]
-    {
-        if set {
-            call.push_str(tag);
-        }
-    }
-
-    let mut sizes = zh::sizes(
+    let share = record.saved_share();
+    let mut sizes = share.map_or(String::new(), |share| zh::saved(&cells::percent(share, 1.0, 0)));
+    sizes.push_str(&zh::sizes(
         &cells::count(record.in_tokens as u64),
         &cells::count(record.out_tokens as u64),
-        &cells::percent(record.saved_tokens as f64, record.plain_tokens as f64, 0),
         &cells::count(record.in_chars as u64),
         &cells::count(record.out_chars as u64),
-    );
+    ));
     if record.score_requests > 0 {
         sizes.push_str(&zh::scoring(&cells::millis(record.score_ms), record.score_requests, record.score_failures));
     }
 
-    let mut out = Vec::with_capacity(6);
-    out.push(row(zh::HEAD_CALL, call));
+    let mut out = Vec::with_capacity(5);
     if let Some(error) = &record.error {
-        out.push(Head { label: zh::HEAD_ERROR, text: line(error), alert: true });
+        out.push(Head { label: zh::HEAD_ERROR, text: line(error), share: None, alert: true });
     }
-    out.push(row(zh::HEAD_INTENT, line(&record.ctx.intent)));
-    out.push(row(zh::HEAD_SOURCE, line(&record.ctx.source)));
-    out.push(row(zh::HEAD_SIZE, sizes));
+    for (label, text) in [(zh::HEAD_SOURCE, &record.ctx.source), (zh::HEAD_INTENT, &record.ctx.intent)] {
+        if !text.trim().is_empty() {
+            out.push(row(label, line(text)));
+        }
+    }
+    out.push(Head { share, ..row(zh::HEAD_SIZE, sizes) });
     if let Some(trace) = &record.trace {
         let mut cut = zh::hidden(runs.iter().map(|run| run.end - run.start).sum(), lines, runs.len());
         match &trace.rank {

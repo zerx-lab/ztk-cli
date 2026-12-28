@@ -13,6 +13,16 @@ pub enum Style {
     Red,
     Green,
     Yellow,
+    Cyan,
+}
+
+/// What became of something a command did or checked.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mark {
+    Ok,
+    /// Absent or optional: worth saying, not a failure.
+    Note,
+    Fail,
 }
 
 pub struct Out {
@@ -62,8 +72,40 @@ impl Out {
             Style::Red => 31,
             Style::Green => 32,
             Style::Yellow => 33,
+            Style::Cyan => 36,
         };
         Cow::Owned(format!("\x1b[{code}m{text}\x1b[0m"))
+    }
+
+    /// One result: a sign, what it is about, and how it went.
+    pub fn result(&mut self, mark: Mark, what: &str, text: &str) -> io::Result<()> {
+        let sign = match mark {
+            Mark::Ok => self.paint(Style::Green, "✓"),
+            Mark::Note => self.paint(Style::Yellow, "–"),
+            Mark::Fail => self.paint(Style::Red, "✗"),
+        };
+        let what = format!("{what:<9}");
+        let line = format!("{sign} {}  {text}", self.paint(Style::Bold, &what));
+        writeln!(self, "{line}")
+    }
+
+    /// What to do about the result above. `commands` in backquotes stand out.
+    pub fn advice(&mut self, text: &str) -> io::Result<()> {
+        let line = format!("{:13}{} {}", "", self.paint(Style::Dim, "→"), self.commands(text));
+        writeln!(self, "{line}")
+    }
+
+    /// Colours what stands in backquotes.
+    pub fn commands(&self, text: &str) -> String {
+        let quoted = |(at, part): (usize, &str)| {
+            if at % 2 == 1 { self.paint(Style::Cyan, &format!("`{part}`")).into_owned() } else { part.to_owned() }
+        };
+        text.split('`').enumerate().map(quoted).collect()
+    }
+
+    /// Whether a person reads this, rather than a program or an agent.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
     }
 
     /// Recorded text must not drive the terminal it is shown on. Anywhere else it stays as it is.

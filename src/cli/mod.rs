@@ -8,13 +8,21 @@ mod setup;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
+use clap::builder::styling::{AnsiColor, Styles};
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::store::Store;
 use out::Out;
 
+const STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold())
+    .literal(AnsiColor::Cyan.on_default().bold())
+    .placeholder(AnsiColor::Cyan.on_default());
+
 #[derive(Parser)]
-#[command(name = "ztk", version, about = "Cuts coding-agent tool output to the lines the call needs")]
+#[command(name = "ztk", version, styles = STYLES)]
+#[command(about = "Cuts coding-agent tool output to the lines the call needs")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,

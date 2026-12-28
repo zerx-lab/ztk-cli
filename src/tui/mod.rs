@@ -6,6 +6,7 @@ mod detail;
 mod draw;
 #[cfg(test)]
 mod tests;
+mod theme;
 mod worker;
 mod zh;
 
@@ -36,8 +37,7 @@ pub fn run(store: Store) -> anyhow::Result<()> {
     if !std::io::stdout().is_terminal() {
         anyhow::bail!(zh::NOT_A_TERMINAL);
     }
-    let color = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
-    let mut app = app::App::new(color);
+    let mut app = app::App::new(theme::Theme::detect());
     let restore = Restore;
     let mut terminal = ratatui::try_init()?;
 

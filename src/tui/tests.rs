@@ -3,8 +3,9 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::CellWidth;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{App, Day, PAGE, Reply, Request, Row, Summary};
+use super::app::{App, Day, Open, PAGE, Reply, Request, Row, Summary, View};
 use super::detail::{Detail, Doc, Source};
+use super::theme::{DARK, PLAIN};
 use crate::store::{CallRecord, Filter, Totals, Trace};
 use crate::types::{CallContext, Rank, Reason};
 
@@ -65,12 +66,7 @@ fn has(screen: &[String], text: &str) -> bool {
     screen.iter().any(|line| line.contains(text))
 }
 
-/// Opens a call whose original is `original` with the lines in `kept` shown.
-fn opened(original: Source, kept: Vec<[usize; 2]>, lines: usize) -> App {
-    let mut app = App::new(false);
-    app.apply(listing(1));
-    press(&mut app, &[KeyCode::Enter]);
-    assert!(app.requests.contains(&Request::Open(1)));
+fn read(id: i64, original: Source, kept: Vec<[usize; 2]>, lines: usize) -> Reply {
     let trace = Trace {
         original: "1.log".into(),
         shaped: "2.log".into(),
@@ -83,9 +79,39 @@ fn opened(original: Source, kept: Vec<[usize; 2]>, lines: usize) -> App {
         ..Default::default()
     };
     let shaped = Source::Loaded(Doc::new("给模型的文本".into()));
-    let record = CallRecord { trace: Some(trace), ..record(1) };
-    app.apply(Reply::Opened(Box::new(Detail::new(record, "omp", "2026-12-24 10:00:00", original, shaped))));
+    let record = CallRecord { trace: Some(trace), ..record(id) };
+    Reply::Opened(Box::new(Detail::new(record, "omp", "2026-12-24 10:00:00", original, shaped)))
+}
+
+/// Opens a call whose original is `original` with the lines in `kept` shown.
+fn opened(original: Source, kept: Vec<[usize; 2]>, lines: usize) -> App {
+    let mut app = App::new(&PLAIN);
+    app.apply(listing(1));
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.requests.contains(&Request::Open(1)));
+    app.apply(read(1, original, kept, lines));
     app
+}
+
+fn statistics(host: Option<&str>, days: u32) -> Reply {
+    let totals = Totals {
+        calls: 9,
+        cut: 4,
+        in_tokens: 12_000,
+        saved_tokens: 5_000,
+        fetched_tokens: 2_000,
+        score_requests: 10,
+        score_failures: 1,
+        score_ms_p95: 480,
+        ..Default::default()
+    };
+    Reply::Stats(Box::new(Summary {
+        host: host.map(str::to_owned),
+        days,
+        tools: vec![("bash".into(), totals.clone()), ("read".into(), totals.clone())],
+        totals,
+        daily: (1..=30).map(|day| Day { date: format!("2026-12-{day:02}"), saved: day * 100 }).collect(),
+    }))
 }
 
 fn numbered(lines: usize) -> Source {
@@ -94,7 +120,7 @@ fn numbered(lines: usize) -> Source {
 
 #[test]
 fn selection_stays_on_its_call_while_calls_arrive() {
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     app.apply(listing(50));
     screen(&mut app, 100, 20);
     press(&mut app, &[KeyCode::PageDown, KeyCode::PageDown, KeyCode::Down]);
@@ -116,7 +142,7 @@ fn selection_stays_on_its_call_while_calls_arrive() {
 
 #[test]
 fn text_filter_keeps_matching_calls_only() {
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     app.apply(listing(50));
     for c in "/CASE04".chars() {
         key(&mut app, c);
@@ -131,13 +157,108 @@ fn text_filter_keeps_matching_calls_only() {
 
 #[test]
 fn reply_to_an_older_filter_is_dropped() {
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     app.apply(listing(3));
     key(&mut app, 'h');
     let wanted = Filter { host: Some("omp".into()), ..Default::default() };
     assert_eq!(app.requests.last(), Some(&Request::Calls { filter: wanted, limit: PAGE }));
     app.apply(listing(9));
     assert_eq!(app.calls.rows.len(), 3);
+}
+
+#[test]
+fn a_filter_menu_applies_each_choice_and_escape_takes_it_back() {
+    let mut app = App::new(&PLAIN);
+    app.apply(listing(3));
+    let host = |app: &App| app.calls.filter.host.clone();
+    key(&mut app, 'h');
+    assert_eq!(host(&app).as_deref(), Some("omp"));
+    let shown = screen(&mut app, 80, 24);
+    assert!(has(&shown, "╭ 宿主") && has(&shown, "全部") && has(&shown, "pi"));
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(host(&app).as_deref(), Some("pi"));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.menu.is_none() && host(&app).is_none());
+
+    // The key alone goes through all of them and round.
+    for expected in [Some("omp"), Some("pi"), None, Some("omp")] {
+        key(&mut app, 'h');
+        assert_eq!(host(&app).as_deref(), expected);
+    }
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.menu.is_none() && app.view == View::Calls);
+    // Any other key closes the menu and still acts.
+    key(&mut app, 't');
+    key(&mut app, 'c');
+    assert!(app.menu.is_none() && app.calls.filter.cut);
+    assert_eq!(app.calls.filter.tool.as_deref(), Some("bash"));
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(app.calls.filter, Filter::default());
+}
+
+#[test]
+fn stepping_through_calls_keeps_the_way_they_are_shown() {
+    let mut app = App::new(&PLAIN);
+    app.apply(listing(3));
+    press(&mut app, &[KeyCode::Enter]);
+    app.apply(read(3, numbered(40), vec![[1, 5]], 40));
+    key(&mut app, '[');
+    assert!(app.notice.is_some());
+    key(&mut app, 'f');
+    key(&mut app, ']');
+    assert_eq!(app.requests.last(), Some(&Request::Open(2)));
+    // The call before stays on screen until the next one is read.
+    let shown = screen(&mut app, 80, 24);
+    assert!(has(&shown, "#3 bash") && has(&shown, "载入中"));
+    app.apply(read(2, numbered(30), vec![[1, 5]], 30));
+    let shown = screen(&mut app, 80, 24);
+    assert!(has(&shown, "#2 bash") && has(&shown, "隐藏 25 行（6-30）"));
+    key(&mut app, ']');
+    app.apply(Reply::Gone(1));
+    assert!(matches!(app.open, Open::Gone));
+    key(&mut app, ']');
+    assert!(app.notice.is_some());
+}
+
+#[test]
+fn a_tool_in_the_statistics_opens_its_calls() {
+    let mut app = App::new(&PLAIN);
+    app.apply(listing(3));
+    key(&mut app, '3');
+    app.apply(statistics(None, 30));
+    key(&mut app, 'h');
+    // The figures of the other host stay until the new ones are there.
+    assert!(has(&screen(&mut app, 100, 30), "载入中") && has(&screen(&mut app, 100, 30), "3.0k"));
+    app.apply(statistics(Some("omp"), 30));
+    press(&mut app, &[KeyCode::Enter, KeyCode::Char('j'), KeyCode::Enter]);
+    let wanted = Filter { host: Some("omp".into()), tool: Some("read".into()), ..Default::default() };
+    assert_eq!(app.requests.last(), Some(&Request::Calls { filter: wanted, limit: PAGE }));
+    assert_eq!(app.view, View::Calls);
+}
+
+#[test]
+fn the_scrollbar_of_a_call_shows_where_lines_were_kept() {
+    let mut app = opened(numbered(1_000), vec![[1, 10], [991, 1_000]], 1_000);
+    let track: String = screen(&mut app, 80, 26).iter().filter_map(|line| line.chars().last()).collect();
+    let (kept, hidden) = (track.matches('┃').count(), track.matches('│').count());
+    assert!(track.trim_end().ends_with("│┃") && kept == 1 && hidden > 10, "{track}");
+}
+
+#[test]
+fn every_view_draws_at_every_size() {
+    let mut app = opened(numbered(200), vec![[1, 5], [21, 25]], 200);
+    app.theme = &DARK;
+    for (view, open) in [('1', 'h'), ('1', 't'), ('2', 'f'), ('2', 'v'), ('3', 'h'), ('3', '?')] {
+        key(&mut app, view);
+        app.apply(statistics(None, 30));
+        key(&mut app, open);
+        for width in (1..=200).step_by(13) {
+            for height in (1..=40).step_by(3) {
+                screen(&mut app, width, height);
+            }
+        }
+        press(&mut app, &[KeyCode::Esc]);
+    }
 }
 
 #[test]
@@ -184,7 +305,7 @@ fn control_characters_never_reach_the_screen() {
     assert!(has(&shown, "␛[31mred␇␍"));
     assert!(has(&shown, "    a\u{fffd}2J␡中"));
 
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     let bad =
         CallRecord { ctx: CallContext { source: "ls\x1b]0;x\x07\n -la".into(), ..Default::default() }, ..record(1) };
     let rows = vec![Row::new(&bad, "omp", "2026-12-24 10:00:00")];
@@ -196,32 +317,16 @@ fn control_characters_never_reach_the_screen() {
 fn every_view_fits_a_small_window() {
     let mut app = opened(numbered(40), vec![[1, 5], [21, 25]], 40);
     let detail = screen(&mut app, 60, 15);
-    assert!(has(&detail, "line 1") && has(&detail, "-未知"));
+    assert!(has(&detail, "line 1") && has(&detail, "落选"));
 
     key(&mut app, '1');
     let calls = screen(&mut app, 60, 15);
-    assert!(has(&calls, "10:00:00") && has(&calls, "1.2k→300") && has(&calls, "75%") && has(&calls, "cargo"));
+    assert!(has(&calls, "10:00:00") && has(&calls, "1.2k → 300") && has(&calls, "75%") && has(&calls, "cargo"));
 
     key(&mut app, '3');
-    let totals = Totals {
-        calls: 9,
-        cut: 4,
-        saved_tokens: 5_000,
-        fetched_tokens: 2_000,
-        score_requests: 10,
-        score_failures: 1,
-        score_ms_p95: 480,
-        ..Default::default()
-    };
-    app.apply(Reply::Stats(Box::new(Summary {
-        host: None,
-        days: 30,
-        tools: vec![("bash".into(), totals.clone())],
-        totals,
-        daily: (1..=30).map(|day| Day { date: format!("2026-12-{day:02}"), saved: day * 100 }).collect(),
-    })));
+    app.apply(statistics(None, 30));
     let stats = screen(&mut app, 60, 15);
-    assert!(has(&stats, "净省 3.0k 令牌") && has(&stats, "失败 10.0%") && has(&stats, "480ms"));
+    assert!(has(&stats, "净省 3.0k token（25.0%）") && has(&stats, "失败 10.0%") && has(&stats, "480ms"));
     assert!(has(&stats, "12-01") && has(&stats, "12-30") && has(&stats, "█") && has(&stats, "bash"));
 
     key(&mut app, '?');
@@ -231,7 +336,7 @@ fn every_view_fits_a_small_window() {
 
 #[test]
 fn empty_store_shows_how_to_install() {
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     assert!(!has(&screen(&mut app, 60, 15), "ztk install"));
     app.apply(listing(0));
     assert!(has(&screen(&mut app, 60, 15), "ztk install"));
@@ -254,13 +359,13 @@ fn pruned_files_are_reported() {
 
 #[test]
 fn quits_on_q_and_on_ctrl_c_while_typing() {
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     key(&mut app, '/');
     key(&mut app, 'q');
     assert!(!app.quit);
     app.update(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(app.quit);
-    let mut app = App::new(false);
+    let mut app = App::new(&PLAIN);
     key(&mut app, 'q');
     assert!(app.quit);
 }

@@ -79,6 +79,13 @@ pub struct CallRecord {
     pub trace: Option<Trace>,
 }
 
+impl CallRecord {
+    /// Part of the plain text that was saved; `None` when nothing was cut.
+    pub fn saved_share(&self) -> Option<f64> {
+        (self.saved_tokens != 0 && self.plain_tokens > 0).then_some(self.saved_tokens as f64 / self.plain_tokens as f64)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Totals {
     pub calls: u64,
@@ -506,7 +513,7 @@ impl Store {
         Ok(all.map(|(_, totals)| totals).unwrap_or_default())
     }
 
-    /// Totals per tool, largest saving first.
+    /// Totals per tool, largest net saving first.
     pub fn totals_by_tool(&self, filter: &Filter) -> anyhow::Result<Vec<(String, Totals)>> {
         self.grouped_totals(filter, "tool")
     }
@@ -534,7 +541,7 @@ impl Store {
             "SELECT {key} AS key, count(*) AS calls, sum(cut) AS cut, sum(in_tokens) AS in_tokens,
                 sum(iif(holdout, 0, saved_tokens)) AS saved, sum(iif(page_back, in_tokens, 0)) AS fetched,
                 sum(score_requests) AS requests, sum(score_failures) AS failures
-             FROM calls WHERE {conditions} GROUP BY 1 ORDER BY saved DESC, key"
+             FROM calls WHERE {conditions} GROUP BY 1 ORDER BY saved - fetched DESC, key"
         ))?;
         let totals = query
             .query_map(params_from_iter(&values), |row| {

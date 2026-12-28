@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 
-use super::out::{Out, Style, grouped};
+use super::out::{Mark, Out, Style, counted, grouped};
 use super::pipe::log_path;
 use crate::config::{self, Config};
 use crate::hosts::{self, Hook, Host};
@@ -26,7 +26,7 @@ pub fn config(url: Option<String>, token_stdin: bool, out: &mut Out) -> anyhow::
             config.token = read_token()?;
         }
         config.save()?;
-        writeln!(out, "Saved.\n")?;
+        writeln!(out, "{} Saved.\n", out.paint(Style::Green, "✓"))?;
     }
     settings(&Config::load()?, out)
 }
@@ -53,10 +53,10 @@ fn settings(config: &Config, out: &mut Out) -> anyhow::Result<()> {
         ("keep_days", config.keep_days.to_string()),
     ];
     for (name, value) in rows {
-        writeln!(out, "{}  {value}", out.paint(Style::Bold, &format!("{name:<10}")))?;
+        writeln!(out, "{}  {value}", out.paint(Style::Dim, &format!("{name:<10}")))?;
     }
     if config.url.is_empty() {
-        writeln!(out, "\nSet the service with `{SET_SERVICE}`.")?;
+        writeln!(out, "\n{}", out.commands(&format!("Set the service with `{SET_SERVICE}`.")))?;
     }
     Ok(())
 }
@@ -118,14 +118,17 @@ pub fn install(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
         match host.install() {
             Ok(path) => {
                 installed += 1;
-                host_line(out, host.name(), &format!("hook installed in {}", path.display()))?;
+                out.result(Mark::Ok, host.name(), &format!("hook installed in {}", path.display()))?;
             }
-            Err(error) => failed_line(out, host.name(), &error)?,
+            Err(error) => out.result(Mark::Fail, host.name(), &format!("{error:#}"))?,
         }
     }
-    if installed > 0 && Config::load()?.url.is_empty() {
-        writeln!(out, "\nNo service address is set: lines are cut without ranking.")?;
-        writeln!(out, "Set it with `{SET_SERVICE}`.")?;
+    if installed > 0 {
+        writeln!(out, "\nRestart the host to use it.")?;
+        if Config::load()?.url.is_empty() {
+            writeln!(out, "No service address is set: lines are cut without ranking.")?;
+            writeln!(out, "{}", out.commands(&format!("Set it with `{SET_SERVICE}`.")))?;
+        }
     }
     Ok(installed == picked.len())
 }
@@ -134,51 +137,28 @@ pub fn uninstall(names: &[String], out: &mut Out) -> anyhow::Result<bool> {
     let mut ok = true;
     for host in pick(names)? {
         match host.uninstall() {
-            Ok(Some(path)) => host_line(out, host.name(), &format!("hook removed from {}", path.display()))?,
-            Ok(None) => host_line(out, host.name(), "had no hook")?,
+            Ok(Some(path)) => out.result(Mark::Ok, host.name(), &format!("hook removed from {}", path.display()))?,
+            Ok(None) => out.result(Mark::Note, host.name(), "had no hook")?,
             Err(error) => {
                 ok = false;
-                failed_line(out, host.name(), &error)?;
+                out.result(Mark::Fail, host.name(), &format!("{error:#}"))?;
             }
         }
     }
     Ok(ok)
 }
 
-fn host_line(out: &mut Out, name: &str, text: &str) -> io::Result<()> {
-    writeln!(out, "{}  {text}", out.paint(Style::Bold, &format!("{name:<9}")))
-}
-
-fn failed_line(out: &mut Out, name: &str, error: &anyhow::Error) -> io::Result<()> {
-    let text = format!("{}: {error:#}", out.paint(Style::Red, "failed"));
-    host_line(out, name, &text)
-}
-
-enum Mark {
-    Ok,
-    /// Absent or optional: worth saying, not a failure.
-    Note,
-    Fail,
-}
-
 struct Doctor<'a> {
     out: &'a mut Out,
-    ok: bool,
+    failures: usize,
 }
 
 impl Doctor<'_> {
     fn say(&mut self, mark: Mark, what: &str, text: &str, fix: Option<&str>) -> io::Result<()> {
-        let mark = match mark {
-            Mark::Ok => self.out.paint(Style::Green, "ok  "),
-            Mark::Note => self.out.paint(Style::Yellow, "--  "),
-            Mark::Fail => {
-                self.ok = false;
-                self.out.paint(Style::Red, "FAIL")
-            }
-        };
-        writeln!(self.out, "{mark}  {what:<9}  {text}")?;
+        self.failures += usize::from(mark == Mark::Fail);
+        self.out.result(mark, what, text)?;
         if let Some(fix) = fix {
-            writeln!(self.out, "{:17}{fix}", "")?;
+            self.out.advice(fix)?;
         }
         // The service check can take seconds; show what is known.
         self.out.flush()
@@ -224,7 +204,7 @@ fn turns_spotlight_on(yaml: &str) -> bool {
 
 pub fn doctor(out: &mut Out) -> anyhow::Result<bool> {
     let home = config::home();
-    let mut doctor = Doctor { out, ok: true };
+    let mut doctor = Doctor { out, failures: 0 };
 
     let path = config::file();
     match Config::load() {
@@ -290,9 +270,16 @@ pub fn doctor(out: &mut Out) -> anyhow::Result<bool> {
         log.lines().next_back().map(str::to_owned)
     }) {
         let last = doctor.out.safe(&last).into_owned();
-        doctor.say(Mark::Note, "errors", &format!("logged in {}, the last one:", path.display()), Some(&last))?;
+        doctor.say(Mark::Note, "errors", &format!("logged in {}, the last one:", path.display()), None)?;
+        writeln!(doctor.out, "{:13}{}", "", doctor.out.paint(Style::Dim, &last))?;
     }
-    Ok(doctor.ok)
+    let Doctor { out, failures } = doctor;
+    if failures == 0 {
+        writeln!(out, "\n{}", out.paint(Style::Green, "No problems found."))?;
+    } else {
+        writeln!(out, "\n{}", out.paint(Style::Red, &format!("{} found.", counted(failures, "problem"))))?;
+    }
+    Ok(failures == 0)
 }
 
 fn service(config: &Config, doctor: &mut Doctor) -> io::Result<()> {
@@ -344,12 +331,12 @@ mod tests {
             let shown = Out::capture(true, |out| settings(&config, out));
             assert!(shown.contains("set, but not used") && !shown.contains("s3cret"), "{shown}");
             let shown = Out::capture(true, |out| {
-                let mut doctor = Doctor { out, ok: true };
+                let mut doctor = Doctor { out, failures: 0 };
                 service(&config, &mut doctor)?;
-                assert!(!doctor.ok);
+                assert_eq!(doctor.failures, 1);
                 Ok(())
             });
-            assert!(shown.contains("FAIL") && !shown.contains("s3cret"), "{shown}");
+            assert!(shown.contains('✗') && !shown.contains("s3cret"), "{shown}");
         }
     }
 

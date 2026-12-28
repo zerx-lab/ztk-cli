@@ -25,6 +25,7 @@ regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+terminal-colorsaurus = "1.0.3"
 toml = "1.2.3"
 ureq = { version = "3.6.0", features = ["json"] }
 

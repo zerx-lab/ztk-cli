@@ -10,6 +10,7 @@ use super::out::{Out, Style, counted, grouped, local_time, now_ms};
 use crate::archive::Archive;
 use crate::config::Config;
 use crate::store::{CallRecord, Filter, Store, Totals, Trace};
+use crate::tui::cells;
 
 const DAY_MS: i64 = 86_400_000;
 
@@ -107,7 +108,9 @@ fn select(text: &str, start: usize, first: usize, last: usize) -> Option<&str> {
 
 fn header(call: &CallRecord, out: &mut Out) -> io::Result<()> {
     let title = format!("Call {}", call.id);
-    writeln!(out, "{}  {}  {}", out.paint(Style::Bold, &title), out.safe(&call.tool), local_time(call.at))?;
+    let time = local_time(call.at);
+    let (title, time) = (out.paint(Style::Bold, &title), out.paint(Style::Dim, &time));
+    writeln!(out, "{title}  {}  {time}", out.safe(&call.tool))?;
     let mut row = |name: &str, value: &str| -> io::Result<()> {
         if value.is_empty() {
             return Ok(());
@@ -205,7 +208,7 @@ fn stats_from(store: &Store, days: u32, json: bool, out: &mut Out) -> anyhow::Re
     let period = if days == 1 { "day".to_owned() } else { format!("{days} days") };
     if totals.calls == 0 {
         writeln!(out, "No calls recorded in the last {period}.")?;
-        writeln!(out, "`ztk install` adds the hook to your agent, `ztk doctor` checks it.")?;
+        writeln!(out, "{}", out.commands("`ztk install` adds the hook to your agent, `ztk doctor` checks it."))?;
         return Ok(());
     }
     heading(out, &format!("Last {period}"))?;
@@ -226,30 +229,54 @@ fn stats_from(store: &Store, days: u32, json: bool, out: &mut Out) -> anyhow::Re
             grouped(totals.score_ms_p95)
         )
     };
-    writeln!(out, "calls         {}, {} cut", grouped(totals.calls), grouped(totals.cut))?;
-    writeln!(out, "input tokens  {}", grouped(totals.in_tokens))?;
-    writeln!(out, "saved         {}", grouped(totals.saved_tokens))?;
-    writeln!(out, "read back     {}", grouped(totals.fetched_tokens))?;
-    writeln!(out, "net savings   {}{share}", out.paint(Style::Bold, &grouped(net)))?;
-    writeln!(out, "service       {service}\n")?;
+    let color = if net < 0 { Style::Red } else { Style::Green };
+    let net = format!("{}{share}", out.paint(color, &grouped(net)));
+    for (name, value) in [
+        ("net savings", net),
+        ("saved", grouped(totals.saved_tokens)),
+        ("read back", grouped(totals.fetched_tokens)),
+        ("input tokens", grouped(totals.in_tokens)),
+        ("calls", format!("{}, {} cut", grouped(totals.calls), grouped(totals.cut))),
+        ("service", service),
+    ] {
+        writeln!(out, "{}  {value}", out.paint(Style::Dim, &format!("{name:<12}")))?;
+    }
+    writeln!(out)?;
+    by_tool(&tools, out)
+}
 
-    let names: Vec<_> = tools.iter().map(|(tool, _)| out.safe(tool)).collect();
-    let width = names.iter().map(|name| name.chars().count()).max().unwrap_or(0).max(4);
-    let row = |cells: [&str; 7]| {
-        let [tool, calls, cut, input, saved, back, net] = cells;
-        format!("{tool:<width$}  {calls:>9}  {cut:>9}  {input:>13}  {saved:>13}  {back:>13}  {net:>13}")
-    };
-    heading(out, &row(["tool", "calls", "cut", "input", "saved", "read back", "net"]))?;
-    for (name, (_, totals)) in names.iter().zip(&tools) {
-        let line = row([
-            name,
-            &grouped(totals.calls),
-            &grouped(totals.cut),
-            &grouped(totals.in_tokens),
-            &grouped(totals.saved_tokens),
-            &grouped(totals.fetched_tokens),
-            &grouped(self::net(totals)),
-        ]);
+fn by_tool(tools: &[(String, Totals)], out: &mut Out) -> anyhow::Result<()> {
+    const BAR: usize = 12;
+    let mut rows = vec![["tool", "calls", "cut", "input", "saved", "read back", "net"].map(str::to_owned)];
+    rows.extend(tools.iter().map(|(tool, totals)| {
+        [
+            out.safe(tool).into_owned(),
+            grouped(totals.calls),
+            grouped(totals.cut),
+            grouped(totals.in_tokens),
+            grouped(totals.saved_tokens),
+            grouped(totals.fetched_tokens),
+            grouped(net(totals)),
+        ]
+    }));
+    let widths: [usize; 7] = std::array::from_fn(|at| rows.iter().map(|row| cells::width(&row[at])).max().unwrap_or(0));
+    let most = tools.iter().map(|(_, totals)| net(totals)).max().unwrap_or(0).max(1);
+    for (at, row) in rows.iter().enumerate() {
+        let mut line = String::new();
+        for (column, (cell, width)) in row.iter().zip(widths).enumerate() {
+            let pad = " ".repeat(width - cells::width(cell));
+            line += &if column == 0 { format!("{cell}{pad}") } else { format!("  {pad}{cell}") };
+        }
+        let Some((_, totals)) = at.checked_sub(1).map(|at| &tools[at]) else {
+            heading(out, &line)?;
+            continue;
+        };
+        // The bars compare the tools at a glance; a program has the numbers.
+        let share = net(totals).max(0) as f64 / most as f64;
+        let bar = "━".repeat((share * BAR as f64).round() as usize);
+        if out.is_terminal() && !bar.is_empty() {
+            line += &format!("  {}", out.paint(Style::Green, &bar));
+        }
         writeln!(out, "{line}")?;
     }
     Ok(())
