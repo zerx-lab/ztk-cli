@@ -3,11 +3,10 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::{LazyLock, mpsc};
 use std::thread;
@@ -19,6 +18,7 @@ use ureq::Agent;
 use ureq::http::Uri;
 
 use crate::config::{self, Config};
+use crate::platform::{Private, make_private};
 use crate::redact::{Redactor, redact_text, strip_escapes};
 use crate::text::len16;
 use crate::types::{CONTEXT_FIELD_CHARS, CallContext, Scorer};
@@ -235,10 +235,8 @@ impl Edge17 {
             let _ = config::private_dir(folder);
         }
         let mut options = OpenOptions::new();
-        let file = options.read(true).write(true).create(true).truncate(false).mode(0o600).open(&self.breaker).ok()?;
-        if file.metadata().is_ok_and(|data| data.permissions().mode() & 0o077 != 0) {
-            let _ = file.set_permissions(Permissions::from_mode(0o600));
-        }
+        let file = options.read(true).write(true).create(true).truncate(false).private().open(&self.breaker).ok()?;
+        let _ = make_private(&self.breaker);
         // Holders need microseconds. Go on without the lock when one was suspended.
         for _ in 0..20 {
             if file.try_lock().is_ok() {
@@ -840,15 +838,17 @@ mod tests {
         assert!(!edge.score_free() && edge.admit(Duration::from_secs(1)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_breaker_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let mode = |path: &std::path::Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let mut edge = client_of("http://127.0.0.1:1", &home);
         edge.breaker = home.path().join("ztk/breaker");
         edge.settle(Some(&Failure::Late));
         assert_eq!((mode(&home.path().join("ztk")), mode(&edge.breaker)), (0o700, 0o600));
-        fs::set_permissions(&edge.breaker, Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&edge.breaker, fs::Permissions::from_mode(0o644)).unwrap();
         edge.settle(Some(&Failure::Late));
         assert_eq!(mode(&edge.breaker), 0o600);
     }

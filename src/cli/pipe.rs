@@ -2,7 +2,6 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +12,7 @@ use super::out::{Out, local_time, now_ms};
 use crate::config::{self, Config};
 use crate::engine::{Engine, ToolEvent};
 use crate::hosts;
+use crate::platform::Private;
 use crate::store::{Filter, Store};
 
 const LOG_BYTES: u64 = 1024 * 1024;
@@ -57,7 +57,7 @@ fn cut(text: &str, command: &str, intent: &str) -> anyhow::Result<Option<String>
     ensure!(!config.denies(command), "the command matches `deny` in the settings");
 
     let home = std::env::temp_dir().join(format!("ztk-shape-{}-{}", std::process::id(), now_ms()));
-    DirBuilder::new().mode(0o700).create(&home).with_context(|| format!("creating {}", home.display()))?;
+    DirBuilder::new().private().create(&home).with_context(|| format!("creating {}", home.display()))?;
     let result = cut_in(&home, config, text, command, intent);
     // A cut names its saved copy in this folder, so then the folder stays until the system empties its temp folder.
     if !matches!(result, Ok(Some(_))) {
@@ -137,7 +137,7 @@ pub fn log_error(command: &str, message: &str) {
 }
 
 fn append_log(home: &Path, command: &str, message: &str) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(home)?;
+    DirBuilder::new().recursive(true).private().create(home)?;
     let path = log_path(home);
     if fs::metadata(&path).is_ok_and(|file| file.len() >= LOG_BYTES) {
         fs::rename(&path, home.join("error.log.1"))?;
@@ -152,7 +152,7 @@ fn append_log(home: &Path, command: &str, message: &str) -> io::Result<()> {
     }
     line.push('\n');
     // One write, so lines of parallel hooks do not mix.
-    OpenOptions::new().append(true).create(true).mode(0o600).open(&path)?.write_all(line.as_bytes())
+    OpenOptions::new().append(true).create(true).private().open(&path)?.write_all(line.as_bytes())
 }
 
 #[cfg(test)]

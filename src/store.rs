@@ -1,8 +1,7 @@
 //! Sessions and shaped calls in `<home>/ztk.db` (SQLite, WAL). Written by hooks, read by the TUI at the same time.
 
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions, Permissions, TryLockError};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::config;
+use crate::platform::{Private, make_private};
 use crate::shape::state::ShapeState;
 use crate::types::{CallContext, Message, Rank, Reason, Stats};
 
@@ -199,7 +199,7 @@ fn lock_file(path: &Path) -> anyhow::Result<File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .mode(0o600)
+        .private()
         .open(path)
         .with_context(|| format!("cannot open {}", path.display()))
 }
@@ -214,7 +214,7 @@ fn create_schema(db: &Connection, path: &Path, locks: &Path) -> anyhow::Result<(
         other => bail!("{} has schema {other}, this ztk knows {SCHEMA_VERSION}", path.display()),
     }
     // SQLite gives its side files the mode of the database.
-    fs::set_permissions(path, Permissions::from_mode(0o600))?;
+    make_private(path)?;
     db.execute_batch(&format!(
         "PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
     ))?;
@@ -778,7 +778,11 @@ mod tests {
             });
             let store = Store::open_in(dir.path()).unwrap();
             assert_eq!(store.sessions(10).unwrap().len(), 4);
-            assert_eq!(fs::metadata(dir.path().join("ztk.db")).unwrap().permissions().mode() & 0o777, 0o600);
+            #[cfg(unix)]
+            {
+                let database = fs::metadata(dir.path().join("ztk.db")).unwrap();
+                assert_eq!(std::os::unix::fs::PermissionsExt::mode(&database.permissions()) & 0o777, 0o600);
+            }
         }
     }
 

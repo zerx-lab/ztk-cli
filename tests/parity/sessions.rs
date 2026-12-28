@@ -115,7 +115,7 @@ fn replay(name: &str) {
     let folder = tempfile::tempdir().expect("a temp folder can be made");
     // Folds are keyed by real path, and the temp folder of macOS is a link.
     let root = folder.path().canonicalize().expect("the temp folder exists");
-    let cwd = root.to_str().expect("the temp folder's path is UTF-8");
+    let cwd = &plain(root.to_str().expect("the temp folder's path is UTF-8"));
     let json =
         fs::read_to_string(fixtures("sessions").join(format!("{name}.json"))).expect("the session file is readable");
     let session: Session =
@@ -136,6 +136,11 @@ fn replay(name: &str) {
         assert!(problems.is_empty(), "{name}, call {} of {count}, {source:?}:\n  {}", i + 1, problems.join("\n  "));
     }
     assert_eq!(sink.count.get(), session.saved.len(), "{name}: number of saved copies");
+}
+
+/// A real path without the `\\?\` and the backslashes that it has on Windows.
+fn plain(path: &str) -> String {
+    if cfg!(windows) { path.trim_start_matches(r"\\?\").replace('\\', "/") } else { path.to_owned() }
 }
 
 fn write_files(root: &Path, files: &BTreeMap<String, String>) {
@@ -222,7 +227,8 @@ fn state_differences(want: &After, got: &ShapeState) -> Vec<String> {
         json!(by_file)
     };
     let want_folds = sorted(&mut want.folded.iter().map(|(file, spans)| (file, spans)));
-    let got_folds = sorted(&mut got.folded.iter());
+    let got: BTreeMap<String, _> = got.folded.iter().map(|(file, spans)| (plain(file), spans.clone())).collect();
+    let got_folds = sorted(&mut got.iter());
     out.extend(difference(&want_folds, &got_folds).map(|found| format!("after.folded{found}")));
     out
 }

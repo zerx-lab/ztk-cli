@@ -2,14 +2,15 @@
 //! folder: cut markers send agents there, and they look around.
 
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+use crate::platform::{Private, make_private, slashes};
 
 /// Which service API the address speaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,12 +142,8 @@ fn folder_from(xdg: Option<OsString>, user_home: Option<PathBuf>) -> PathBuf {
 /// Creates the folder if needed and closes it to everyone but its owner.
 pub(crate) fn private_dir(dir: &Path) -> anyhow::Result<()> {
     let context = || format!("cannot prepare {}", dir.display());
-    DirBuilder::new().recursive(true).mode(0o700).create(dir).with_context(context)?;
-    let mode = fs::metadata(dir).with_context(context)?.permissions().mode();
-    if mode & 0o077 != 0 {
-        fs::set_permissions(dir, Permissions::from_mode(0o700)).with_context(context)?;
-    }
-    Ok(())
+    DirBuilder::new().recursive(true).private().create(dir).with_context(context)?;
+    make_private(dir).with_context(context)
 }
 
 impl Config {
@@ -205,7 +202,7 @@ impl Config {
         let folder = path.parent().unwrap_or(Path::new("/"));
         DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .private()
             .create(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let temp = folder.join(format!(".ztk-config.{}", std::process::id()));
@@ -213,7 +210,7 @@ impl Config {
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
+            .private()
             .open(&temp)
             .and_then(|mut file| {
                 file.write_all(text.as_bytes())?;
@@ -236,10 +233,10 @@ impl Config {
     }
 
     pub fn deny_rules(&self) -> DenyRules {
-        let globs: Vec<String> = self.deny.iter().map(|glob| glob_regex(glob)).collect();
+        let globs: Vec<String> = self.deny.iter().map(|glob| glob_regex(&slashes(glob))).collect();
         DenyRules {
             regex: Regex::new(&format!(r"\A(?is:(?:.*/)?(?:{}))\z", globs.join("|"))).ok(),
-            samples: self.deny.iter().map(|glob| sample(glob)).filter(|sample| !sample.is_empty()).collect(),
+            samples: self.deny.iter().map(|glob| sample(&slashes(glob))).filter(|sample| !sample.is_empty()).collect(),
             is_empty: self.deny.is_empty(),
         }
     }
@@ -264,6 +261,7 @@ impl DenyRules {
         if self.is_empty {
             return false;
         }
+        let subject = &*slashes(subject);
         // The colon separates `HEAD:.env` and `host:.env`.
         let is_break = |c: char| c.is_whitespace() || "'\"`;|&<>()=:{},@[]".contains(c);
         if self.covers_path(subject)
@@ -279,7 +277,7 @@ impl DenyRules {
 
     /// `path` is one path, without a selector.
     pub fn covers_path(&self, path: &str) -> bool {
-        !self.is_empty && self.regex.as_ref().is_none_or(|regex| regex.is_match(path))
+        !self.is_empty && self.regex.as_ref().is_none_or(|regex| regex.is_match(&slashes(path)))
     }
 
     /// Whether a shell glob names a denied path, as `.e*` and `~/.s*/config` do. A bare `*` says nothing.
@@ -386,8 +384,9 @@ fn glob_regex(glob: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
-        fs::metadata(path).unwrap().permissions().mode() & 0o777
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(path).unwrap().permissions()) & 0o777
     }
 
     fn denies(glob: &str, subject: &str) -> bool {
@@ -411,6 +410,7 @@ mod tests {
         Config::default().save_in(&home).unwrap();
         config.save_in(&home).unwrap();
         assert_eq!(Config::load_file(&home).unwrap(), config);
+        #[cfg(unix)]
         assert_eq!((mode(&home), mode(&home.join("config.toml"))), (0o700, 0o600));
         assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
     }
@@ -419,17 +419,20 @@ mod tests {
     fn the_folder_follows_xdg() {
         let folder = |xdg: Option<&str>| folder_from(xdg.map(OsString::from), Some("/home/me".into()));
         assert_eq!(folder(None), Path::new("/home/me/.config/ztk"));
-        assert_eq!(folder(Some("/xdg")), Path::new("/xdg/ztk"));
+        let xdg = if cfg!(windows) { "C:/xdg" } else { "/xdg" };
+        assert_eq!(folder(Some(xdg)), Path::new(xdg).join("ztk"));
         assert_eq!(folder(Some("")), Path::new("/home/me/.config/ztk"));
         assert_eq!(folder(Some("rel")), Path::new("/home/me/.config/ztk"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_chosen_file_leaves_its_folder_as_it_is() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let shared = dir.path().join("shared");
         fs::create_dir(&shared).unwrap();
-        fs::set_permissions(&shared, Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o755)).unwrap();
         let config = Config { token: "t".into(), ..Config::default() };
         for path in [shared.join("mine.toml"), dir.path().join("new/mine.toml")] {
             config.write(&path).unwrap();
@@ -495,6 +498,24 @@ mod tests {
         ] {
             assert!(denies(glob, subject), "{glob} should cover {subject}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_are_denied_too() {
+        for subject in [
+            r"C:\app\.env",
+            r"C:\app\.env:10-20",
+            r"type C:\app\.env.local",
+            r#"cat "C:\Users\me\.ssh\config""#,
+            r"Get-Content $env:USERPROFILE\.aws\credentials",
+            r"C:\Users\me\.config\ztk\config.toml",
+            "cat /c/app/.env",
+        ] {
+            assert!(Config::default().denies(subject), "{subject}");
+        }
+        assert!(denies(r"C:\secret\**", r"C:\secret\a\b.txt"));
+        assert!(!Config::default().denies(r"C:\app\src\environment.rs"));
     }
 
     #[test]

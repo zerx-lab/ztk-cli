@@ -1,9 +1,8 @@
 //! Our entries in the `settings.json` of Claude Code or WorkBuddy CLI: the hooks, and leave to read the archived
 //! originals.
 
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -11,6 +10,7 @@ use anyhow::Context;
 use serde_json::{Map, Value, json};
 
 use crate::hosts::Hook;
+use crate::platform::{Private, posix, slashes};
 
 /// Far above the lock wait and the ranking timeout. On a timeout the CLI keeps the original result.
 const TIMEOUT_S: u64 = 30;
@@ -182,19 +182,29 @@ impl Settings {
     /// The binary a hook of ours runs; `None` for anyone else's.
     fn binary_of(&self, hook: &Value) -> Option<String> {
         let binary = hook.get("command")?.as_str()?.strip_suffix(self.arguments)?;
-        let quoted = binary.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\''));
-        Some(quoted.map_or_else(|| binary.to_owned(), |quoted| quoted.replace(r"'\''", "'")))
+        let within = |mark: char| binary.strip_prefix(mark)?.strip_suffix(mark);
+        Some(match within('\'') {
+            Some(quoted) => quoted.replace(r"'\''", "'"),
+            None => within('"').unwrap_or(binary).to_owned(),
+        })
     }
 }
 
 /// Lets the Read tool open the originals behind our cuts, and nothing else. `//` starts an absolute path.
 fn read_rule(home: &Path) -> anyhow::Result<String> {
-    Ok(format!("Read(/{}/out/**)", utf8(home)?))
+    Ok(format!("Read(/{}/out/**)", posix(utf8(home)?)))
 }
 
 /// For sh, bash, zsh and fish: the CLI runs hooks in the user's shell.
-fn quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+fn quote(path: &str) -> String {
+    if cfg!(windows) { quote_windows(&slashes(path)) } else { format!("'{}'", path.replace('\'', r"'\''")) }
+}
+
+/// For Git Bash, and for PowerShell, which runs hooks where Git Bash is missing. PowerShell runs a bare path but only
+/// prints a quoted one, so quotes are left to paths that Git Bash needs them for.
+fn quote_windows(path: &str) -> String {
+    let is_plain = |c: char| c.is_alphanumeric() || "/:._-".contains(c);
+    if path.chars().all(is_plain) { path.to_owned() } else { format!("\"{path}\"") }
 }
 
 fn utf8(path: &Path) -> anyhow::Result<&str> {
@@ -223,17 +233,19 @@ fn write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let context = || format!("cannot write {}", path.display());
     let folder = path.parent().with_context(context)?;
     fs::create_dir_all(folder).with_context(context)?;
-    let mode = fs::metadata(&path).map_or(0o600, |file| file.permissions().mode() & 0o7777);
+    let permissions = fs::metadata(&path).ok().map(|file| file.permissions());
     let temp = folder.join(format!(".settings.json.{}", process::id()));
     let written = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
+        .private()
         .open(&temp)
         .and_then(|mut file| {
             file.write_all(bytes)?;
-            file.set_permissions(Permissions::from_mode(mode))?;
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temp, &path));
@@ -283,7 +295,8 @@ mod tests {
         assert_eq!(status(&folder, NEW), Hook::Stale(OLD.into()));
         let first = settings(&folder);
         assert_eq!(first["permissions"]["allow"], json!(["Read(//home/me/.ztk/out/**)"]));
-        assert_eq!(first["hooks"]["PostToolUse"][0]["hooks"][0]["command"], r"'/opt/it'\''s here/ztk' hook codebuddy");
+        let command = if cfg!(windows) { "\"/opt/it's here/ztk\"" } else { r"'/opt/it'\''s here/ztk'" };
+        assert_eq!(first["hooks"]["PostToolUse"][0]["hooks"][0]["command"], format!("{command} hook codebuddy"));
         assert_eq!(first["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"], TIMEOUT_S);
         assert!(first["hooks"].get("PreToolUse").is_none());
 
@@ -331,7 +344,8 @@ mod tests {
         });
         let before = foreign.to_string();
         fs::write(&path, &before).unwrap();
-        fs::set_permissions(&path, Permissions::from_mode(0o640)).unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
 
         install(dir.path(), OLD).unwrap();
         install(dir.path(), NEW).unwrap();
@@ -342,7 +356,11 @@ mod tests {
 
         uninstall(dir.path());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o640);
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions()) & 0o7777,
+            0o640
+        );
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         assert_eq!(uninstall(dir.path()), None);
     }
@@ -371,6 +389,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn windows_paths_are_quoted_only_when_git_bash_needs_it() {
+        assert_eq!(quote_windows("C:/Users/张三/ztk.exe"), "C:/Users/张三/ztk.exe");
+        assert_eq!(quote_windows("C:/Users/John Doe/ztk.exe"), "\"C:/Users/John Doe/ztk.exe\"");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn a_linked_file_stays_linked() {
         let dir = tempfile::tempdir().unwrap();

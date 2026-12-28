@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::platform::has_colors;
 use crate::tui::cells;
 
 #[derive(Clone, Copy)]
@@ -36,7 +37,8 @@ impl Out {
         let stdout = io::stdout();
         let terminal = stdout.is_terminal();
         let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
-        Out { writer: Box::new(BufWriter::new(stdout.lock())), terminal, color: terminal && !no_color }
+        let color = terminal && !no_color && has_colors();
+        Out { writer: Box::new(BufWriter::new(stdout.lock())), terminal, color }
     }
 
     /// What `print` writes, without colour.

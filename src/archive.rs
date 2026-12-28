@@ -2,7 +2,6 @@
 
 use std::fs::{self, DirBuilder, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Seek, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
@@ -11,6 +10,7 @@ use anyhow::{Context, anyhow};
 use regex::{Captures, Regex};
 
 use crate::config;
+use crate::platform::{Private, posix, slashes};
 use crate::store::{self, Store};
 use crate::types::Sink;
 
@@ -91,7 +91,7 @@ impl Archive {
             .write(true)
             .create(true)
             .truncate(false)
-            .mode(0o600)
+            .private()
             .open(&path)
             .with_context(|| format!("cannot open {}", path.display()))?;
         match file.try_lock() {
@@ -128,11 +128,17 @@ static EXPAND: LazyLock<Regex> =
 
 /// `ztk show 12:30-80` as the command itself, after any `NAME=value`.
 static SHOW: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\A\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?ztk\s+show\s+(?:--\s+)?[0-9]+(?::[0-9-]*)?(?:\s|\z)")
-        .expect("a valid pattern")
+    Regex::new(
+        r"\A\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*/)?ztk(?:\.exe)?\s+show\s+(?:--\s+)?[0-9]+(?::[0-9-]*)?(?:\s|\z)",
+    )
+    .expect("a valid pattern")
 });
 
 fn pages_back(subject: &str, home: &Path, cwd: &Path, user_home: Option<&Path>) -> bool {
+    // One spelling for all: the colon of a drive would end a word below.
+    let plain = |path: &Path| path.to_str().map_or_else(|| path.to_path_buf(), |path| PathBuf::from(&*posix(path)));
+    let (home, cwd, user_home) = (&*plain(home), plain(cwd), user_home.map(plain));
+    let user_home = user_home.as_deref();
     let subject = EXPAND.replace_all(subject, |found: &Captures| {
         let value = match found.get(1).or_else(|| found.get(2)).map(|name| name.as_str()) {
             None => return String::new(),
@@ -141,12 +147,13 @@ fn pages_back(subject: &str, home: &Path, cwd: &Path, user_home: Option<&Path>) 
         };
         value.and_then(Path::to_str).unwrap_or(&found[0]).to_owned()
     });
+    let subject = posix(&subject);
     let out = home.join("out");
     // Finds a folder with spaces in its name too, which the words below do not.
-    if out.to_str().is_some_and(|out| occurs(&subject, out)) {
+    if out.to_str().is_some_and(|out| occurs(&subject, &slashes(out))) {
         return true;
     }
-    let mut dir = cwd.to_path_buf();
+    let mut dir = cwd;
     for command in subject.split([';', '|', '&', '(', ')', '`', '\n']) {
         if SHOW.is_match(command) {
             return true;
@@ -201,13 +208,14 @@ fn is_delimiter(c: char) -> bool {
 }
 
 impl Sink for Archive {
-    /// Writes the next number, readable by its owner only, and returns the absolute path. Safe for parallel processes.
+    /// Writes the next number, readable by its owner only, and returns the absolute path, with forward slashes: a
+    /// shell on Windows may take a backslash for an escape. Safe for parallel processes.
     fn save(&self, text: &str, _tool: &str) -> anyhow::Result<String> {
         let last = match self.last_number() {
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 DirBuilder::new()
                     .recursive(true)
-                    .mode(0o700)
+                    .private()
                     .create(&self.dir)
                     .with_context(|| format!("cannot create {}", self.dir.display()))?;
                 0
@@ -217,7 +225,7 @@ impl Sink for Archive {
         let mut number = last + 1;
         let (path, mut file) = loop {
             let path = self.dir.join(format!("{number}.log"));
-            match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            match OpenOptions::new().write(true).create_new(true).private().open(&path) {
                 Ok(file) => break (path, file),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => number += 1,
                 Err(e) => return Err(e).with_context(|| format!("cannot create {}", path.display())),
@@ -227,16 +235,27 @@ impl Sink for Archive {
             let _ = fs::remove_file(&path);
             return Err(e).with_context(|| format!("cannot write {}", path.display()));
         }
-        path.into_os_string().into_string().map_err(|path| anyhow!("{} is not UTF-8", path.display()))
+        let path = path.to_str().ok_or_else(|| anyhow!("{} is not UTF-8", path.display()))?;
+        Ok(slashes(path).into_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    /// Sets the time of the last change to the epoch.
+    fn make_old(dir: &Path) {
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.read(true);
+        // FILE_FLAG_BACKUP_SEMANTICS: Windows opens a folder only with it.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options.write(true), 0x0200_0000);
+        options.open(dir).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+    }
 
     fn pages_back_from(cwd: &str, subject: &str) -> bool {
         pages_back(subject, Path::new("/Users/me/.ztk"), Path::new(cwd), Some(Path::new("/Users/me")))
@@ -312,6 +331,28 @@ mod tests {
         assert!(!pages_back_from("/Users/me", "cat out/3/12.log"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn page_back_on_windows() {
+        let check = |subject| {
+            pages_back(subject, Path::new(r"C:\Users\me\.ztk"), Path::new(r"D:\w"), Some(Path::new(r"C:\Users\me")))
+        };
+        for subject in [
+            r"C:\Users\me\.ztk\out\3\12.log",
+            "C:/Users/me/.ztk/out/3/12.log:40-80",
+            "sed -n 40,80p /c/Users/me/.ztk/out/3/12.log",
+            r#"Get-Content "C:\Users\me\.ztk\out\3\12.log""#,
+            r"type ~\.ztk\out\3\12.log",
+            r"C:\Users\me\AppData\Local\Programs\ztk\ztk.exe show 12",
+            r"cd C:\Users\me\.ztk && sed -n 40,80p out/3/12.log",
+        ] {
+            assert!(check(subject), "{subject}");
+        }
+        for subject in [r"C:\Users\me\.ztk\output\3.log", r"D:\w\out\3\12.log", r"C:\Users\me\.ztk\ztk.db"] {
+            assert!(!check(subject), "{subject}");
+        }
+    }
+
     #[test]
     fn page_back_outside_the_user_home() {
         let check = |subject, user_home: Option<&str>| {
@@ -345,7 +386,11 @@ mod tests {
         assert_eq!(saved.iter().map(|(path, _)| path).collect::<HashSet<_>>().len(), 100);
         for (path, text) in &saved {
             assert_eq!(&fs::read_to_string(path).unwrap(), text);
-            assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+            #[cfg(unix)]
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(&fs::metadata(path).unwrap().permissions()) & 0o777,
+                0o600
+            );
             assert!(Archive::is_page_back_in(home.path(), path, Path::new("/w")));
         }
     }
@@ -362,7 +407,7 @@ mod tests {
             let archive = Archive::new_in(home.path(), id);
             archive.save("x", "bash").unwrap();
             if id != fresh {
-                fs::File::open(&archive.dir).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+                make_old(&archive.dir);
             }
         }
         assert_eq!(Archive::prune_in(home.path(), 14).unwrap(), 1);
@@ -376,7 +421,7 @@ mod tests {
         let add_stale = || {
             let archive = Archive::new_in(home.path(), 99);
             archive.save("x", "bash").unwrap();
-            fs::File::open(&archive.dir).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
+            make_old(&archive.dir);
         };
         add_stale();
         assert_eq!(Archive::prune_daily(home.path(), 14).unwrap(), 1);

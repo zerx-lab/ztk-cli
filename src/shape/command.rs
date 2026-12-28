@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::lines::js_regex;
+use crate::platform::slashes;
 use crate::text::{is_js_space, trim, trim_start};
 
 const SOURCE_EXTENSIONS: &[&str] = &[
@@ -309,7 +310,8 @@ pub fn read_targets(command: &str) -> Vec<ReadTarget> {
 /// The real paths of the files `target` prints, after its `cd`s, globs expanded in shell order. Missing files and
 /// directories are left out.
 pub fn resolve_target(target: &ReadTarget, cwd: &Path) -> Vec<PathBuf> {
-    let mut dir = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf()).to_string_lossy().into_owned();
+    let cwd = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let mut dir = slashes(&cwd.to_string_lossy()).into_owned();
     for cd in &target.cds {
         dir = resolve(&dir, &expand_home(cd));
     }
@@ -343,7 +345,7 @@ fn expand_home(path: &str) -> Cow<'_, str> {
     };
     match home {
         Some((home, rest)) => {
-            let mut path = normalize(&format!("{}{rest}", home.to_string_lossy()));
+            let mut path = normalize(&format!("{}{rest}", slashes(&home.to_string_lossy())));
             // A glob's trailing slash changes what it matches.
             if rest.ends_with('/') && !path.ends_with('/') {
                 path.push('/');
@@ -356,7 +358,9 @@ fn expand_home(path: &str) -> Cow<'_, str> {
 
 /// Node's `path.resolve(dir, path)` for an absolute `dir`: `..` is resolved in the text, not through symlinks.
 fn resolve(dir: &str, path: &str) -> String {
-    if path.starts_with('/') { normalize(path) } else { normalize(&format!("{dir}/{path}")) }
+    // `/x` has no drive, so it is not absolute on Windows.
+    let is_absolute = path.starts_with('/') || Path::new(path).is_absolute();
+    if is_absolute { normalize(path) } else { normalize(&format!("{dir}/{path}")) }
 }
 
 fn normalize(path: &str) -> String {

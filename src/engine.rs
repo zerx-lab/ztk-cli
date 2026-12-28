@@ -579,6 +579,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::platform::slashes;
     use crate::store::Filter;
     use crate::types::{Block, Content};
 
@@ -858,7 +859,7 @@ mod tests {
         let mut engine = open(home.path(), config());
         let text = log(500);
         let (_, copy) = cut_long_log(&mut engine, &text);
-        let inside = copy.strip_prefix(home.path().to_str().unwrap()).unwrap().trim_start_matches('/');
+        let inside = copy.strip_prefix(&*slashes(home.path().to_str().unwrap())).unwrap().trim_start_matches('/');
         let mut relative = bash("c2", &format!("cat {inside}"), &text);
         relative.cwd = home.path().into();
         assert_eq!(engine.shape(relative.clone()).unwrap(), None);

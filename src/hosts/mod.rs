@@ -55,7 +55,11 @@ fn found(programs: &[&str], folder: &Path) -> bool {
 }
 
 fn on_path(programs: &[&str], path: &OsStr) -> bool {
-    env::split_paths(path).any(|dir| programs.iter().any(|program| dir.join(program).is_file()))
+    // npm writes a `.cmd` for its programs.
+    let endings: &[&str] = if cfg!(windows) { &[".exe", ".cmd"] } else { &[""] };
+    let names = programs.iter().flat_map(|program| endings.iter().map(move |ending| format!("{program}{ending}")));
+    let names: Vec<String> = names.collect();
+    env::split_paths(path).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
 }
 
 #[cfg(test)]
@@ -69,7 +73,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = env::join_paths([Path::new("/nonexistent"), dir.path()]).unwrap();
         assert!(!on_path(&["other", "omp"], &path));
-        fs::write(dir.path().join("omp"), "").unwrap();
+        fs::write(dir.path().join(if cfg!(windows) { "omp.cmd" } else { "omp" }), "").unwrap();
         assert!(on_path(&["other", "omp"], &path));
     }
 }

@@ -9,6 +9,7 @@ pub mod cloud;
 pub mod config;
 pub mod engine;
 pub mod hosts;
+mod platform;
 pub mod proto;
 pub mod redact;
 pub mod scorer;

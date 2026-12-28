@@ -80,6 +80,7 @@ mod tests {
     use super::super::RULE;
     use super::super::hook::Input;
     use super::*;
+    use crate::platform::slashes;
     use crate::store::{CallRecord, Filter, Store};
 
     const PAYLOADS: &str = include_str!("../../tests/fixtures/codebuddy/payloads.json");
@@ -89,7 +90,7 @@ mod tests {
 
     /// A recorded hook input, with the user's home folder moved to `home`.
     pub(super) fn payload(name: &str, home: &Path) -> Value {
-        let text = PAYLOADS.replace("/home/me", home.to_str().unwrap());
+        let text = PAYLOADS.replace("/home/me", &slashes(home.to_str().unwrap()));
         serde_json::from_str::<Value>(&text).unwrap()[name].take()
     }
 
