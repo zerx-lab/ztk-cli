@@ -2,18 +2,22 @@
 
 把编程 agent 的工具输出裁到当前调用需要的行。支持 pi、omp、Claude Code、opencode 2 和 WorkBuddy CLI(CodeBuddy Code)。
 
-行由云端 edge17 排序(`../cloud`),裁剪在本机完成,规则移植自 omp 19.8.14 的 Spotlight(MIT,见 `LICENSE-omp`)。原文存在本机,agent 可以随时读回。
+行由评分服务排序(蔷薇云的 Rosehip,或你自己的服务),裁剪在本机完成,规则移植自 omp 19.8.14 的 Spotlight。原文存在本机,agent 可以随时读回。
 
 ## 安装
 
+需要 Rust 工具链;依赖 Unix 接口,不支持 Windows。
+
 ```sh
-cargo install --path .
+cargo install --locked --git https://github.com/zerx-lab/ztk-cli
 ztk login            # 登录蔷薇云(https://qwld.cn),自动开通并创建密钥
 # 或直连自己的服务:
 # printf %s "$TOKEN" | ztk config --url https://你的服务地址 --token-stdin
 ztk install          # 找到的宿主全部安装;也可指定 pi、omp、claude、opencode、codebuddy
 ztk doctor           # 检查服务、数据库和各宿主
 ```
+
+自己的服务需要实现 `GET /health` 和 `POST /v1/spotlight`,请求与响应格式见 `src/scorer.rs`。
 
 重启宿主后生效。升级 ztk 后重新运行一次 `ztk install`。没有服务地址或服务不可用时,改按首尾位置裁剪,不会中断 agent。
 
@@ -70,4 +74,8 @@ cargo nextest run                       # 含 87 项与 omp 的逐项对照
 bun tests/parity/generate.ts            # 用 omp 19.8.14 重新生成对照样本
 ```
 
-`src/shape/` 是移植代码,改动前先看对照测试;`src/hosts/` 是各宿主的适配;pi 与 omp 共用扩展 `assets/ztk.ts`,opencode 用插件 `assets/opencode.ts`,Claude Code 与 WorkBuddy CLI 共用 `src/hosts/hook.rs` 的 hook 流程。
+生成对照样本需要 Bun。`src/shape/` 是移植代码,改动前先看对照测试;`src/hosts/` 是各宿主的适配;pi 与 omp 共用扩展 `assets/ztk.ts`,opencode 用插件 `assets/opencode.ts`,Claude Code 与 WorkBuddy CLI 共用 `src/hosts/hook.rs` 的 hook 流程。
+
+## 许可
+
+MIT,见 `LICENSE`。移植自 omp 的部分保留其 MIT 版权声明,见 `LICENSE-omp`。

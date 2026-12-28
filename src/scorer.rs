@@ -1,4 +1,4 @@
-//! Client of the edge17 service (`cloud/app.py`, `POST /v1/spotlight`).
+//! Client of the scoring service (`POST /v1/spotlight`).
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -26,7 +26,7 @@ use crate::types::{CONTEXT_FIELD_CHARS, CallContext, Scorer};
 /// The service compares the probe with this text and then ranks against `state.intent` alone, so `{intent}` is literal.
 const PROBE: &str = "To get {intent}, the key line is: `";
 
-// Limits of `cloud/app.py`; it counts Unicode characters.
+// Limits of the service; it counts Unicode characters.
 const MAX_ITEMS: usize = 32_768;
 const MAX_ITEM_CHARS: usize = 16_384;
 const MAX_BODY_BYTES: usize = 32 << 20;

@@ -9,9 +9,9 @@ use super::tokens::count_tokens;
 use crate::text::len16;
 use crate::types::{MapEntry, Reason, ShapeInput};
 
-/// The run gets a third of the read, but at least this many tokens. On the 119 issues with a long file in
-/// `training/data/suites.pkl` it then holds every line the fix needs for 62%, and the other places name them for 11%
-/// more. A smaller run saves little on balance, as more files are read again.
+/// The run gets a third of the read, but at least this many tokens. On 119 real issues, each with a long file, it then
+/// holds every line the fix needs for 62%, and the other places name them for 11% more. A smaller run saves little on
+/// balance, as more files are read again.
 const MIN_RUN_TOKENS: usize = 2_500;
 /// A run that saves less is not worth a second read.
 const MIN_SAVED_TOKENS: usize = 1_000;

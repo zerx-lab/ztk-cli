@@ -1,7 +1,7 @@
 /**
  * Records what omp 19.8.14's Spotlight shaping does, for the Rust port's parity tests:
  *
- *     bun ztk-cli/tests/parity/generate.ts
+ *     bun tests/parity/generate.ts
  *
  * rewrites `sessions/*.json` and `units/*.json` beside this file, byte for byte the same on every run, and fails when a
  * step or a counter of omp's shaping occurs in no session.
